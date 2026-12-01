@@ -1,8 +1,8 @@
 //! Frame pacing for macOS windows.
 //!
-//! On macOS 14 and later a window is paced by a `CAMetalDisplayLink` on its
-//! layer ([`gpui_apple::display_link::MetalFrameSource`]). Earlier systems use
-//! the shared `CVDisplayLink` registry described below ([`WindowFrameSource`]).
+//! On macOS 14 and later a window is paced by its view's `CADisplayLink`
+//! ([`gpui_apple::display_link::DisplayLink`]). Earlier systems use the shared
+//! `CVDisplayLink` registry described below ([`WindowFrameSource`]).
 //!
 //! CVDisplayLink has no safe teardown: `CVDisplayLinkStop` merely flags the
 //! link's io thread to exit "soon" and returns immediately, and there is no
@@ -61,11 +61,9 @@ use dispatch2::{
     _dispatch_source_type_data_add, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
 };
 use gpui::{FrameRequestSource, PlatformFrameSignal};
-use gpui_apple::display_link::MetalFrameSource;
 use gpui_util::ResultExt;
 use scheduler::Instant;
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, btree_map},
     ffi::c_void,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -294,175 +292,6 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     }
 }
 
-/// A window's `CAMetalDisplayLink`, shared with GPUI's frame waker so that a
-/// wake reaches the current link without taking the window's lock.
-///
-/// The link pauses after any update in which GPUI neither drew, presented,
-/// nor asked for another frame, so an idle window acquires no drawables. GPUI
-/// decides when frames are needed (including presenting after high-rate
-/// input); this only stops the link between those decisions.
-#[derive(Default)]
-pub struct MetalFrames {
-    source: RefCell<Option<MetalFrameSource>>,
-    /// Whether GPUI asked for a frame since the current update began.
-    woken: Cell<bool>,
-}
-
-impl MetalFrames {
-    pub fn replace(&self, source: Option<MetalFrameSource>) {
-        *self.source.borrow_mut() = source;
-    }
-
-    pub fn is_attached(&self) -> bool {
-        self.source.borrow().is_some()
-    }
-
-    pub fn wake(&self) {
-        self.woken.set(true);
-        // A source being replaced starts unpaused, so skipping it is safe.
-        if let Ok(source) = self.source.try_borrow()
-            && let Some(source) = source.as_ref()
-        {
-            source.set_paused(false);
-        }
-    }
-
-    pub fn begin_frame(&self) {
-        self.woken.set(false);
-    }
-
-    pub fn debug_state(&self) -> serde_json::Value {
-        let paused = self
-            .source
-            .try_borrow()
-            .ok()
-            .and_then(|source| source.as_ref().map(MetalFrameSource::is_paused));
-        serde_json::json!({
-            "kind": "CAMetalDisplayLink",
-            "attached": self.is_attached(),
-            "paused": paused,
-            "woken": self.woken.get(),
-        })
-    }
-
-    /// Ends an update, pausing the link if GPUI neither used its drawable nor
-    /// asked for another frame while it ran. Returns whether it paused.
-    pub fn end_frame(&self, used_drawable: bool) -> bool {
-        let pause = !used_drawable && !self.woken.get();
-        if pause && let Some(source) = self.source.borrow().as_ref() {
-            source.set_paused(true);
-        }
-        pause
-    }
-}
-
-/// Acorn: the `CVDisplayLink` counterpart of [`MetalFrames`]. A window leaves the display's
-/// link after [`CV_IDLE_TICKS`] ticks in which GPUI asked for no frame, and joins it again
-/// on the next wake, so an idle window doesn't wake the main thread at every refresh.
-///
-/// Kept outside the window's lock, like `MetalFrames`, so waking never waits on it. Joining
-/// and leaving go through the display registry, which already handles windows starting and
-/// stopping on every resize, activation and occlusion change.
-#[derive(Default)]
-pub struct CvFrames {
-    source: RefCell<Option<WindowFrameSource>>,
-    /// The display the window is paced by while started (also while paused).
-    display: Cell<Option<CGDirectDisplayID>>,
-    paused: Cell<bool>,
-    /// Whether GPUI asked for a frame since the current tick began.
-    woken: Cell<bool>,
-    idle_ticks: Cell<u32>,
-}
-
-/// Ticks without a frame request before a window leaves its display's link: a sixth of a
-/// second at 60 Hz, so typing and scrolling keep it running.
-const CV_IDLE_TICKS: u32 = 10;
-
-impl CvFrames {
-    pub fn debug_state(&self) -> serde_json::Value {
-        let source = self.source.try_borrow().ok().and_then(|s| s.as_ref().map(WindowFrameSource::debug_state));
-        serde_json::json!({
-            "kind": "CVDisplayLink",
-            "attached": source.as_ref().is_some_and(|s| s["attached"] == true),
-            "display_id": self.display.get(),
-            "idle_paused": self.paused.get(),
-            "woken": self.woken.get(),
-        })
-    }
-
-    pub fn start(&self, display_id: CGDirectDisplayID, data: *mut c_void, callback: extern "C" fn(*mut c_void)) {
-        self.display.set(Some(display_id));
-        self.idle_ticks.set(0);
-        // Until the link has actually started, count the window as paused, so the next wake
-        // tries again.
-        let started = self.source.try_borrow_mut().ok().is_some_and(|mut source| {
-            source.get_or_insert_with(|| WindowFrameSource::new(data, callback)).start(display_id).log_err().is_some()
-        });
-        self.paused.set(!started);
-    }
-
-    pub fn stop(&self) {
-        self.display.set(None);
-        self.paused.set(false);
-        if let Ok(mut source) = self.source.try_borrow_mut()
-            && let Some(source) = source.as_mut()
-        {
-            source.stop();
-        }
-    }
-
-    /// Drops the dispatch source (window teardown).
-    pub fn release(&self) {
-        self.stop();
-        drop(self.source.borrow_mut().take());
-    }
-
-    pub fn take_signal(&self) -> Option<(Instant, FrameRequestSource)> {
-        self.source.try_borrow().ok()?.as_ref()?.take_signal()
-    }
-
-    pub fn wake(&self) {
-        self.woken.set(true);
-        self.idle_ticks.set(0);
-        if !self.paused.get() {
-            return;
-        }
-        let Some(display_id) = self.display.get() else { return };
-        if let Ok(mut source) = self.source.try_borrow_mut()
-            && let Some(source) = source.as_mut()
-            && source.start(display_id).log_err().is_some()
-        {
-            self.paused.set(false);
-            // Draw now rather than at the restarted link's first tick: the first frame after
-            // a pause answers a click or a keystroke.
-            source.request_now();
-        }
-    }
-
-    pub fn begin_frame(&self) {
-        self.woken.set(false);
-    }
-
-    /// Ends a tick, leaving the link once GPUI has gone [`CV_IDLE_TICKS`] ticks without
-    /// asking for a frame.
-    pub fn end_frame(&self) {
-        if self.woken.get() {
-            self.idle_ticks.set(0);
-            return;
-        }
-        let idle = self.idle_ticks.get() + 1;
-        self.idle_ticks.set(idle);
-        if idle >= CV_IDLE_TICKS
-            && !self.paused.get()
-            && let Ok(mut source) = self.source.try_borrow_mut()
-            && let Some(source) = source.as_mut()
-        {
-            source.stop();
-            self.paused.set(true);
-        }
-    }
-}
-
 /// A per-window source of frame requests, paced by the display the window is
 /// on. The wrapped dispatch source coalesces vsync ticks from the display's
 /// io thread and invokes `callback(data)` on the main queue.
@@ -513,11 +342,6 @@ impl WindowFrameSource {
 
     pub fn take_signal(&self) -> Option<(Instant, FrameRequestSource)> {
         self.signal.take()
-    }
-
-    /// Acorn: asks for a frame on the main queue now, without waiting for a tick.
-    pub fn request_now(&self) {
-        self.frame_requests.merge_data(1);
     }
 
     pub fn stop(&mut self) {
@@ -722,56 +546,6 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::AnyThread;
-    use objc2_quartz_core::CAMetalDisplayLink;
-
-    #[test]
-    fn metal_frames_pause_only_when_gpui_neither_draws_nor_asks_again() {
-        let frames = MetalFrames::default();
-
-        frames.begin_frame();
-        assert!(
-            !frames.end_frame(true),
-            "a frame that drew keeps the link running"
-        );
-
-        frames.begin_frame();
-        frames.wake();
-        assert!(
-            !frames.end_frame(false),
-            "a wake during the update, like a throttled frame's retry, keeps it running"
-        );
-
-        frames.wake();
-        frames.begin_frame();
-        assert!(
-            frames.end_frame(false),
-            "a wake before the update was served by it"
-        );
-
-        frames.begin_frame();
-        assert!(frames.end_frame(false), "an idle update pauses the link");
-    }
-
-    #[test]
-    fn a_renderer_draws_normally_after_its_display_link_is_invalidated() {
-        if !MetalFrameSource::is_available() {
-            return;
-        }
-        let mut renderer =
-            crate::renderer::MetalRenderer::new(Default::default(), false, false).unwrap();
-        renderer.update_drawable_size(gpui::size(gpui::DevicePixels(64), gpui::DevicePixels(64)));
-        let layer = renderer.layer().expect("window renderer has a layer");
-        // The link is never added to a run loop: attaching it to the layer is
-        // the state under test.
-        let link = CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), layer);
-        renderer.set_display_link_attached(true);
-        renderer.draw(&gpui::Scene::default());
-
-        link.invalidate();
-        renderer.set_display_link_attached(false);
-        renderer.draw(&gpui::Scene::default());
-    }
 
     #[test]
     fn host_timestamp_preserves_request_age_at_different_clock_rates() {
