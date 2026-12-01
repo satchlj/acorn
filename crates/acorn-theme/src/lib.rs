@@ -1,9 +1,12 @@
 //! The house style: colour tokens ([`Theme`]), six palettes each with a light and a dark mode
-//! ([`Palette`]), following the window's appearance unless a [`Mode`] says otherwise; the fonts
+//! ([`Palette`]), following the window's appearance unless a [`Mode`] says otherwise, plus the
+//! desktop's own theme where Omarchy provides one ([`omarchy`]); the fonts
 //! ([`fonts`], [`UI_FONT`]); and the chrome of a window without a title bar (traffic-light
 //! insets, [`drag_region`]). First made for Puzil.
 
 use std::borrow::Cow;
+
+pub mod omarchy;
 
 use gpui_kit::*;
 
@@ -109,7 +112,7 @@ pub struct Theme {
     pub code_fn: Hsla,
 }
 
-fn c(hex: u32) -> Hsla {
+pub(crate) fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
@@ -138,10 +141,13 @@ pub enum Palette {
     Sunset,
     /// Fun: ultraviolet and cyan.
     Neon,
+    /// The desktop's Omarchy theme (see [`omarchy`]), light or dark as that theme is.
+    /// Offered only where Omarchy is running; elsewhere it falls back to Neutral.
+    Omarchy,
 }
 
 /// The few colours a theme is made of; the rest follow from them.
-struct Spec {
+pub(crate) struct Spec {
     dark: bool,
     rail: u32,
     sidebar: u32,
@@ -161,7 +167,7 @@ struct Spec {
 }
 
 impl Spec {
-    fn theme(&self) -> Theme {
+    pub(crate) fn theme(&self) -> Theme {
         let base = if self.dark { Theme::dark() } else { Theme::light() };
         let accent = c(self.accent);
         Theme {
@@ -204,7 +210,23 @@ impl Spec {
 }
 
 impl Palette {
+    /// The built-in palettes.
     pub const ALL: [Palette; 6] = [Palette::Neutral, Palette::Earth, Palette::Aubergine, Palette::Ocean, Palette::Sunset, Palette::Neon];
+
+    /// The palettes to offer: the desktop's theme first when there is one, then the built-ins.
+    pub fn choices() -> Vec<Palette> {
+        omarchy::available().then_some(Palette::Omarchy).into_iter().chain(Self::ALL).collect()
+    }
+
+    /// The palette to use when none was chosen: the desktop's theme when there is one.
+    pub fn default_for_desktop() -> Palette {
+        if omarchy::available() { Palette::Omarchy } else { Palette::Neutral }
+    }
+
+    /// Whether this palette decides light or dark itself, overriding [`Mode`].
+    pub fn sets_mode(self) -> bool {
+        self == Palette::Omarchy && omarchy::available()
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -214,6 +236,7 @@ impl Palette {
             Self::Ocean => "ocean",
             Self::Sunset => "sunset",
             Self::Neon => "ultraviolet",
+            Self::Omarchy => "omarchy",
         }
     }
 
@@ -225,6 +248,7 @@ impl Palette {
             Self::Ocean => "Ocean",
             Self::Sunset => "Sunset",
             Self::Neon => "Ultraviolet",
+            Self::Omarchy => "Omarchy",
         }
     }
 
@@ -236,6 +260,7 @@ impl Palette {
             "ocean" => Some(Self::Ocean),
             "sunset" => Some(Self::Sunset),
             "ultraviolet" | "neon" => Some(Self::Neon),
+            "omarchy" => Some(Self::Omarchy),
             _ => None,
         }
     }
@@ -246,6 +271,11 @@ impl Theme {
     /// [`Theme::choose`].
     pub fn for_appearance(a: WindowAppearance) -> Self {
         let (palette, mode) = CHOICE.with(|c| *c.borrow());
+        if palette == Palette::Omarchy
+            && let Some(t) = omarchy::theme()
+        {
+            return t;
+        }
         let dark = match mode {
             Mode::Dark => true,
             Mode::Light => false,
@@ -269,6 +299,7 @@ impl Theme {
             (Palette::Ocean, d) => Self::ocean(d),
             (Palette::Sunset, d) => Self::sunset(d),
             (Palette::Neon, d) => Self::neon(d),
+            (Palette::Omarchy, d) => omarchy::theme().unwrap_or_else(|| Self::of(Palette::Neutral, d)),
         }
     }
 
