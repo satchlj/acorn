@@ -134,6 +134,10 @@ pub struct Updates {
     /// A check from the menu is running, or just found nothing ("You're up to date").
     pub checking: bool,
     pub up_to_date_notice: bool,
+    /// When GitHub last answered a check (Unix seconds).
+    pub last_checked: Option<i64>,
+    /// Why the last check failed, until one succeeds.
+    pub check_failed: Option<String>,
 }
 
 pub struct UpdatesHandle(pub Entity<Updates>);
@@ -200,7 +204,7 @@ pub fn check_now(cx: &mut App) {
         let found = check(&e, cx, true).await == Check::Newer;
         let _ = e.update(cx, |u, cx| {
             u.checking = false;
-            u.up_to_date_notice = !found && u.available.is_none();
+            u.up_to_date_notice = !found && u.available.is_none() && u.check_failed.is_none();
             cx.notify();
         });
         cx.background_executor().timer(Duration::from_secs(4)).await;
@@ -216,8 +220,10 @@ pub fn check_now(cx: &mut App) {
 enum Check {
     /// A newer release, now offered.
     Newer,
-    /// Nothing newer (or the check failed).
+    /// Nothing newer.
     Nothing,
+    /// GitHub couldn't be asked (offline, say).
+    Failed,
     /// A newer release without this machine's build yet; not offered.
     NotYet,
 }
@@ -228,7 +234,18 @@ enum Check {
 async fn check(e: &Entity<Updates>, cx: &mut AsyncApp, asked: bool) -> Check {
     // <PREFIX>_UPDATE_FEED stands in a local release description, for testing updates.
     let feed = acorn_app::env("UPDATE_FEED").and_then(|f| f.into_string().ok()).unwrap_or_else(|| cx.update(|cx| format!("https://api.github.com/repos/{}/releases/latest", config(cx).repo)));
-    match on_tokio_json(feed).await {
+    let answer = on_tokio_json(feed).await;
+    let _ = e.update(cx, |u, cx| {
+        match &answer {
+            Ok(_) => {
+                u.last_checked = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
+                u.check_failed = None;
+            }
+            Err(err) => u.check_failed = Some(err.to_string()),
+        }
+        cx.notify();
+    });
+    match answer {
         Ok(v) => {
             let tag = v["tag_name"].as_str().unwrap_or("").to_string();
             if tag.is_empty() || !newer(&tag, acorn_app::info().version) {
@@ -277,8 +294,8 @@ async fn check(e: &Entity<Updates>, cx: &mut AsyncApp, asked: bool) -> Check {
             Check::Newer
         }
         Err(err) => {
-            tracing::debug!("update check: {err}");
-            Check::Nothing
+            tracing::info!("update check: {err}");
+            Check::Failed
         }
     }
 }
@@ -287,7 +304,7 @@ async fn check(e: &Entity<Updates>, cx: &mut AsyncApp, asked: bool) -> Check {
 /// new release's file for this machine is still on its way). Call once.
 pub fn init(config: Config, cx: &mut App) {
     cx.set_global(ConfigHandle(config));
-    let e = cx.new(|_| Updates { available: None, phase: Phase::Idle, dismissed: false, checking: false, up_to_date_notice: false });
+    let e = cx.new(|_| Updates { available: None, phase: Phase::Idle, dismissed: false, checking: false, up_to_date_notice: false, last_checked: None, check_failed: None });
     cx.set_global(UpdatesHandle(e.clone()));
     // What the last update left behind.
     match installed() {
@@ -327,6 +344,8 @@ async fn on_tokio_json(url: String) -> Result<serde_json::Value, reqwest::Error>
             .timeout(Duration::from_secs(20))
             .send()
             .await?
+            // A refusal (rate-limited, say) is a failed check, not a release-less answer.
+            .error_for_status()?
             .json()
             .await
     })
