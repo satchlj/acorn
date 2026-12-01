@@ -5,7 +5,9 @@
 //! "Correct spelling automatically" setting). Elsewhere it's a Hunspell dictionary: the
 //! system's for the locale (`/usr/share/hunspell`) when there is one, else the bundled
 //! en_US; learned words are kept in the app's data folder (`spelling-words.txt`), and autocorrect makes only very
-//! safe fixes (Settings can turn it off).
+//! safe fixes (Settings can turn it off): one letter added, dropped or swapped with its
+//! neighbour, or one wrong letter that's on a neighbouring key of the layout in use
+//! ([`crate::keys`]).
 //!
 //! Everything here runs on the main thread (the macOS checker wants that); the checker is
 //! made on first use.
@@ -163,7 +165,9 @@ fn one_edit(a: &str, b: &str) -> bool {
     let suf = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count();
     let (ra, rb) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
     match (ra.len(), rb.len()) {
-        (1, 1) | (0, 1) | (1, 0) => true,
+        // A wrong letter only when it's on a neighbouring key: zulip isn't a slip for tulip.
+        (1, 1) => crate::keys::near(ra[0], rb[0]),
+        (0, 1) | (1, 0) => true,
         (2, 2) => ra[0] == rb[1] && ra[1] == rb[0],
         _ => false,
     }
@@ -432,11 +436,16 @@ mod tests {
 
     #[test]
     fn safe_fixes_only() {
+        crate::keys::set_test_rows(&["qwertyuiop", "asdfghjkl", "zxcvbnm"]);
         assert!(safe_fix("teh", "the") == false); // too short
         assert!(safe_fix("recieve", "receive"));
         assert!(safe_fix("mesage", "message"));
         assert!(!safe_fix("Smith", "Smit"));
         assert!(!safe_fix("abcdef", "abxyef"));
+        assert!(!safe_fix("zulip", "tulip")); // z and t are far apart
+        assert!(safe_fix("tesr", "test")); // r is next to t
+        assert!(safe_fix("helko", "hello"));
+        assert!(safe_fix("mesxage", "message")); // an extra letter is fine anywhere
     }
 
     #[test]

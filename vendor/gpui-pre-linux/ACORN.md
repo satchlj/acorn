@@ -1,0 +1,14 @@
+# gpui-pre-linux 0.3.15, patched for Acorn apps (first made for Puzil)
+
+GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), with one change:
+
+1. **The xkb keymap is handed to apps** (`src/linux/keyboard.rs`, `src/gpui_linux.rs`,
+   `src/linux.rs`, and one line in each of `src/linux/wayland/client.rs` and
+   `src/linux/x11/client.rs`). GPUI keeps the keymap the compositor or X server sends but only
+   says the layout's name. `gpui_linux::with_xkb_keymap(|keymap, layout| …)` gives the keymap
+   and the layout in effect, and `gpui_linux::xkbcommon` is the xkbcommon it's from.
+   acorn-spell uses it to know which letters sit on neighbouring keys, so autocorrect only
+   swaps a letter for one a finger could have slipped to.
+
+Applied with `[patch.crates-io]` in the workspace `Cargo.toml`. To update GPUI, copy the new
+release over this folder and reapply the changes (search for `Acorn:`).

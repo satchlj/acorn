@@ -131,6 +131,7 @@ dependencies = [
  "acorn-kit",
  "acorn-theme",
  "gpui-kit",
+ "gpui-pre-linux",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "spellbook",
@@ -2776,8 +2777,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91cb845a791ee8ce6b8b150eb2214eda5ccbf23b84367cc366422e2269754cb"
 dependencies = [
  "accesskit",
  "accesskit_unix",

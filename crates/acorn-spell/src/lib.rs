@@ -6,6 +6,7 @@
 
 pub mod check;
 mod field;
+pub mod keys;
 
 pub use check::set_autocorrect;
 pub use field::{Getter, Spell, SpellNext};
