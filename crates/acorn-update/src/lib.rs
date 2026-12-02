@@ -497,6 +497,14 @@ fn replace_appimage(release_key: &[u8; 32], current: &Path, bytes: &[u8], sig: &
 
 /// Unpacks the zip beside `app`, checks its signature, and swaps it in.
 fn stage_and_swap(app: &Path, zip: &[u8]) -> Result<(), String> {
+    // An app opened where it was downloaded runs from a read-only copy macOS makes (App
+    // Translocation), so there's nothing to swap; say how to get out of it.
+    if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return Err(format!(
+            "macOS is running {0} from a temporary read-only copy, because it hasn't been moved out of the folder it was downloaded to. Quit {0}, move it to Applications in Finder, and open it from there.",
+            name()
+        ));
+    }
     let parent = app.parent().ok_or("no folder above the app")?;
     let staging = parent.join(staging());
     let _ = std::fs::remove_dir_all(&staging);
