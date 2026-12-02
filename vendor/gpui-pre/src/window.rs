@@ -1248,6 +1248,8 @@ pub struct Window {
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
+    /// Acorn: the window's zoom (see [`Window::set_zoom`]).
+    zoom: f32,
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
@@ -2332,7 +2334,8 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        let zoom = window.zoom;
+                        window.hit_test_native_view(position.map(|c| c / zoom))
                     })
                     .ok()
                     .flatten()
@@ -2451,6 +2454,7 @@ impl Window {
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
+            zoom: 1.,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
             element_id_stack: ElementIdStack::default(),
@@ -3167,17 +3171,19 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        // Acorn: zoomed, a logical pixel covers `zoom` of the platform's.
+        let scale_factor = self.platform_window.scale_factor() * self.zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        let zoom = self.zoom;
+        self.viewport_size = self.platform_window.content_size().map(|c| c / zoom);
         self.last_window_bounds = self.platform_window.window_bounds();
         cx.sync_window_update_entry(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position().map(|c| c / zoom);
 
         self.refresh();
 
@@ -3295,7 +3301,29 @@ impl Window {
 
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
-        self.platform_window.resize(size);
+        let zoom = self.zoom;
+        self.platform_window.resize(size.map(|c| c * zoom));
+    }
+
+    /// Acorn: how much the window's contents are magnified, 1 for actual size.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Acorn: magnifies everything the window draws by `zoom` (text, spacing, images), as
+    /// zooming a web page does: the window renders at a higher scale factor over a smaller
+    /// logical size, and pointer positions are scaled to match. Positions this window hands
+    /// the platform (IME, the window menu, client insets) are scaled back.
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut App) {
+        let zoom = zoom.clamp(0.25, 4.);
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
+        if let Some(inset) = self.client_inset {
+            self.platform_window.set_client_inset(inset * zoom);
+        }
+        self.bounds_changed(cx);
     }
 
     /// Returns whether or not the window is currently fullscreen
@@ -3401,7 +3429,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        let zoom = self.zoom;
+        self.platform_window.show_window_menu(position.map(|c| c * zoom))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -3415,7 +3444,7 @@ impl Window {
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
-        self.platform_window.set_client_inset(inset);
+        self.platform_window.set_client_inset(inset * self.zoom);
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
@@ -6241,6 +6270,8 @@ impl Window {
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
 
+        // Acorn: platform positions are in unzoomed pixels.
+        let event = if self.zoom != 1. { unzoom_input(event, self.zoom) } else { event };
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
@@ -7305,7 +7336,11 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
+                    let zoom = window.zoom;
+                    window.platform_window.update_ime_position(Bounds {
+                        origin: bounds.origin.map(|c| c * zoom),
+                        size: bounds.size.map(|c| c * zoom),
+                    });
                 }
                 window.platform_window.set_input_handler(input_handler);
             }
@@ -11354,5 +11389,70 @@ mod inspector_tests {
             }
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
+    }
+}
+
+/// Acorn: an input event's positions (and pixel scroll distances) in the zoomed window's
+/// logical pixels.
+fn unzoom_input(event: PlatformInput, zoom: f32) -> PlatformInput {
+    let z = |p: Point<Pixels>| p.map(|c| c / zoom);
+    match event {
+        PlatformInput::MouseDown(mut e) => {
+            e.position = z(e.position);
+            PlatformInput::MouseDown(e)
+        }
+        PlatformInput::MouseUp(mut e) => {
+            e.position = z(e.position);
+            PlatformInput::MouseUp(e)
+        }
+        PlatformInput::MousePressure(mut e) => {
+            e.position = z(e.position);
+            PlatformInput::MousePressure(e)
+        }
+        PlatformInput::MouseMove(mut e) => {
+            e.position = z(e.position);
+            PlatformInput::MouseMove(e)
+        }
+        PlatformInput::MouseExited(mut e) => {
+            e.position = z(e.position);
+            PlatformInput::MouseExited(e)
+        }
+        PlatformInput::Scroll(mut e) => {
+            e.position = z(e.position);
+            if let crate::ScrollDelta::Pixels(d) = e.delta {
+                e.delta = crate::ScrollDelta::Pixels(z(d));
+            }
+            PlatformInput::Scroll(e)
+        }
+        PlatformInput::Pinch(mut e) => {
+            e.position = z(e.position);
+            PlatformInput::Pinch(e)
+        }
+        PlatformInput::LongPress(mut e) => {
+            e.start_position = z(e.start_position);
+            e.position = z(e.position);
+            PlatformInput::LongPress(e)
+        }
+        PlatformInput::TouchDrag(mut e) => {
+            e.start_position = z(e.start_position);
+            e.position = z(e.position);
+            PlatformInput::TouchDrag(e)
+        }
+        PlatformInput::BackGesture(mut e) => {
+            e.start_position = z(e.start_position);
+            PlatformInput::BackGesture(e)
+        }
+        PlatformInput::Touch(mut e) => {
+            e.position = z(e.position);
+            e.predicted_position = e.predicted_position.map(z);
+            PlatformInput::Touch(e)
+        }
+        PlatformInput::FileDrop(e) => PlatformInput::FileDrop(match e {
+            FileDropEvent::Entered { position, paths } => FileDropEvent::Entered { position: z(position), paths },
+            FileDropEvent::Pending { position } => FileDropEvent::Pending { position: z(position) },
+            FileDropEvent::Submit { position } => FileDropEvent::Submit { position: z(position) },
+            other => other,
+        }),
+        other => other,
     }
 }
