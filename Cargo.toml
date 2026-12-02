@@ -26,6 +26,7 @@ opt-level = 2
 # GPUI's macOS renderer and platform, patched (see vendor/*/ACORN.md). Apps apply the same
 # patch in their own workspace (a [patch] only counts in the root workspace).
 [patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
