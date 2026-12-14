@@ -13,11 +13,13 @@ inside [Puzil](https://github.com/satchlj/puzil), a Zulip client.
 | `acorn-update` | Self-update from GitHub releases: a signed `.app` swapped in place on macOS, an ed25519-signed AppImage on Linux |
 | `acorn-math` | LaTeX and Typst math typeset to SVG (Typst and MiTeX) |
 | `acorn-avatar` | Generated gradient avatars and app-icon art |
+| `acorn-rich` | Rich message text: a block/inline document model, chat Markdown, and paragraphs that wrap inline atoms (typeset math with the `math` feature, custom emoji, pills, badges, reserved slots) like letters, with selection and links |
 
 `vendor/` holds GPUI's macOS renderer and platform crates with patches that cut memory and
 idle wakeups (see `vendor/*/ACORN.md`); an app applies them with a `[patch.crates-io]` in its
 workspace. `tools/` holds the build and release scripts (`.app` bundle and zip, AppImage,
-Linux install, public-source release), configured per app by an `acorn-app.env`.
+Linux install, public-source release), configured per app by an `acorn-app.env`, and
+`tools/fonts/` the generators for acorn-rich's spacer and inline-mono fonts.
 
 ## Using it
 

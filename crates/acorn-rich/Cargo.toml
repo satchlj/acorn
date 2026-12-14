@@ -1,0 +1,20 @@
+[package]
+name = "acorn-rich"
+description = "Rich message text for GPUI apps: a block/inline document model, chat Markdown, and paragraphs that wrap inline atoms (math, emoji, pills, badges, reserved slots) like letters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["ui"]
+# The paragraph engine and element. Without it, only the document model and Markdown.
+ui = ["dep:gpui-kit", "dep:acorn-theme"]
+# Typeset math (acorn-math, on typst). Without it, formulas show as their TeX.
+math = ["ui", "dep:acorn-math"]
+
+[dependencies]
+gpui-kit = { workspace = true, optional = true }
+acorn-math = { path = "../acorn-math", optional = true }
+acorn-theme = { workspace = true, optional = true }

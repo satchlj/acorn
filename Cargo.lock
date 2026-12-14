@@ -124,6 +124,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "acorn-rich"
+version = "0.1.0"
+dependencies = [
+ "acorn-math",
+ "acorn-theme",
+ "gpui-kit",
+]
+
+[[package]]
 name = "acorn-spell"
 version = "0.1.0"
 dependencies = [
