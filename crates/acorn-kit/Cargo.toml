@@ -1,6 +1,6 @@
 [package]
 name = "acorn-kit"
-description = "Controls for GPUI apps in the acorn house style: buttons, fields, menus, tooltips, avatars, motion, icons, fuzzy matching, and text-field keys"
+description = "Controls for GPUI apps in the acorn house style: buttons, fields, menus, tooltips, avatars, motion, icons, fuzzy matching, text-field keys, and Markdown bold/italic keys"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

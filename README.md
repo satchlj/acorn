@@ -8,7 +8,7 @@ inside [Puzil](https://github.com/satchlj/puzil), a Zulip client.
 | --- | --- |
 | `acorn-app` | Who the app is (`AppInfo`), its data and log folders, a tokio runtime bridged to GPUI, platform wording and the `chord!`/`key!` macros, single-instance URL handoff on Linux, the Dock icon, standard window actions and remembered window placement |
 | `acorn-theme` | The house style: colour tokens, six palettes (Neutral, Earth, Aubergine, Ocean, Sunset, Ultraviolet) each light and dark, the fonts (Figtree, Unbounded, JetBrains Mono), and the chrome of a window without a title bar |
-| `acorn-kit` | Controls: buttons, fields, check boxes, segmented choices, toggles, menus, tooltips; round avatars; short entrances; Lucide icons; fuzzy matching; text-field keys (↑ ↓ Tab Esc for the views around a field, and ↑/↓ jumping to the start or end of the text) |
+| `acorn-kit` | Controls: buttons, fields, check boxes, segmented choices, toggles, menus, tooltips; round avatars; short entrances; Lucide icons; fuzzy matching; text-field keys (↑ ↓ Tab Esc for the views around a field, ↑/↓ jumping to the start or end of the text, and ⌘B/⌘I bold and italic in Markdown fields) |
 | `acorn-spell` | Spellchecking for text fields: wavy underlines, ⌘; to jump to a mistake and pick a fix, right-click suggestions, autocorrect that Backspace undoes; the macOS system checker, or Hunspell elsewhere |
 | `acorn-update` | Self-update from GitHub releases: a signed `.app` swapped in place on macOS, an ed25519-signed AppImage on Linux |
 | `acorn-math` | LaTeX and Typst math typeset to SVG (Typst and MiTeX) |
@@ -51,6 +51,12 @@ and on the window's root element, for the ↑/↓ text-field keys:
 ```rust
 .on_action(|_: &acorn_kit::edge_keys::EdgeUp, w, cx| acorn_kit::edge_keys::handle(false, w, cx))
 .on_action(|_: &acorn_kit::edge_keys::EdgeDown, w, cx| acorn_kit::edge_keys::handle(true, w, cx))
+```
+
+and around each Markdown field, for ⌘B/⌘I (other fields ignore them):
+
+```rust
+acorn_kit::markdown_keys::keys(Textarea::new(&state), &state)
 ```
 
 ## License
