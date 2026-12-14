@@ -204,6 +204,18 @@ impl Images {
         self.picture(user, url, true, cx)
     }
 
+    /// The picture someone chose, at avatar size, for apps that draw their own placeholder:
+    /// `None` while it loads, if it couldn't be loaded, or if it's a server's stand-in.
+    pub fn chosen(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        if self.defaults.contains(url) {
+            return None;
+        }
+        match self.get_fit(url, Fit::Avatar, cx) {
+            ImgState::Ready(img) if !self.defaults.contains(url) => Some(img),
+            _ => None,
+        }
+    }
+
     /// An organization's or group's icon, or a generated square one in place of a stand-in.
     pub fn icon(&mut self, name: &str, url: Option<&str>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         self.picture(seed(name), url, false, cx)
