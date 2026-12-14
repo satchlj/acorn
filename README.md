@@ -14,6 +14,7 @@ inside [Puzil](https://github.com/satchlj/puzil), a Zulip client.
 | `acorn-math` | LaTeX and Typst math typeset to SVG (Typst and MiTeX) |
 | `acorn-avatar` | Generated gradient avatars and app-icon art |
 | `acorn-rich` | Rich message text: a block/inline document model, chat Markdown, and paragraphs that wrap inline atoms (typeset math with the `math` feature, custom emoji, pills, badges, reserved slots) like letters, with selection and links |
+| `acorn-images` | Cached remote pictures (avatars, icons, inline images) behind an app-supplied fetch, with generated avatars as defaults |
 
 `vendor/` holds GPUI's macOS renderer and platform crates with patches that cut memory and
 idle wakeups (see `vendor/*/ACORN.md`); an app applies them with a `[patch.crates-io]` in its

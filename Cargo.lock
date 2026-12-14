@@ -102,6 +102,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "acorn-images"
+version = "0.1.0"
+dependencies = [
+ "acorn-app",
+ "acorn-avatar",
+ "acorn-kit",
+ "blake3",
+ "gpui-kit",
+ "image",
+ "serde_json",
+ "smallvec",
+ "tracing",
+]
+
+[[package]]
 name = "acorn-kit"
 version = "0.1.0"
 dependencies = [

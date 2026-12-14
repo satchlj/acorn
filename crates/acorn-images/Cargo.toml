@@ -1,0 +1,19 @@
+[package]
+name = "acorn-images"
+description = "Images for GPUI apps: fetched by the app's own client, cached on disk, decoded off the main thread at the size they're shown (animated GIF and WebP kept), held in memory up to a cap; plus generated avatars"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+acorn-app.workspace = true
+acorn-kit.workspace = true
+acorn-avatar = { path = "../acorn-avatar" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+smallvec = "1"
+blake3 = "1"
+serde_json.workspace = true
+tracing.workspace = true

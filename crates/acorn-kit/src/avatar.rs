@@ -29,15 +29,30 @@ pub fn just_arrived(img: &Arc<RenderImage>) -> bool {
 }
 
 pub fn avatar(img: Option<Arc<RenderImage>>, size: f32, color: Hsla, _name: &str) -> Div {
-    let d = div().size(px(size)).flex_none().rounded_full().overflow_hidden();
+    avatar_with(img, size, None, div().size_full().rounded_full().bg(color.opacity(0.25)))
+}
+
+/// An avatar with `placeholder` (a monogram, a tinted disc) shown until the picture is ready,
+/// and under it as it fades in. `radius` rounds a square; `None` makes a circle. The
+/// placeholder fills the avatar and rounds its own corners to match.
+pub fn avatar_with(img: Option<Arc<RenderImage>>, size: f32, radius: Option<f32>, placeholder: impl IntoElement) -> Div {
+    let d = div().size(px(size)).flex_none().relative();
     match img {
         Some(i) => {
             let fresh = just_arrived(&i);
             let id = ElementId::Integer(Arc::as_ptr(&i) as u64);
-            let pic = gpui_kit::img(ImageSource::Render(i)).object_fit(ObjectFit::Cover).size_full().rounded_full();
-            if fresh { d.bg(color.opacity(0.25)).child(crate::motion::arrive(id, pic, 0.)) } else { d.child(pic) }
+            let pic = gpui_kit::img(ImageSource::Render(i)).object_fit(ObjectFit::Cover).size_full();
+            let pic = match radius {
+                Some(r) => pic.rounded(px(r)),
+                None => pic.rounded_full(),
+            };
+            if fresh {
+                d.child(placeholder).child(div().absolute().inset_0().child(crate::motion::arrive(id, pic, 0.)))
+            } else {
+                d.child(pic)
+            }
         }
-        None => d.bg(color.opacity(0.25)),
+        None => d.child(placeholder),
     }
 }
 
