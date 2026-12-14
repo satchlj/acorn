@@ -8,10 +8,9 @@ use gpui_kit::{component::input::TextareaState, *};
 actions!(acorn_kit, [Bold, Italic]);
 
 pub(crate) fn bind(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("secondary-b", Bold, Some("Input")),
-        KeyBinding::new("secondary-i", Italic, Some("Input")),
-    ]);
+    // `KeyBinding::new` parses without knowing the platform, so it can't read `secondary`.
+    let (b, i) = if cfg!(target_os = "macos") { ("cmd-b", "cmd-i") } else { ("ctrl-b", "ctrl-i") };
+    cx.bind_keys([KeyBinding::new(b, Bold, Some("Input")), KeyBinding::new(i, Italic, Some("Input"))]);
 }
 
 /// Give `field` (the element for `state`) the Markdown formatting keys.
