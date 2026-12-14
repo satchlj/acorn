@@ -26,13 +26,16 @@ Linux install, public-source release), configured per app by an `acorn-app.env`,
 
 ```toml
 [dependencies]
-acorn-app = { git = "https://github.com/satchlj/acorn", rev = "…" }
-acorn-kit = { git = "https://github.com/satchlj/acorn", rev = "…" }
+acorn-app = { git = "https://github.com/satchlj/acorn", branch = "main" }
+acorn-kit = { git = "https://github.com/satchlj/acorn", branch = "main" }
 
 [patch.crates-io]
-gpui-pre-apple = { git = "https://github.com/satchlj/acorn", rev = "…" }
-gpui-pre-macos = { git = "https://github.com/satchlj/acorn", rev = "…" }
+gpui-pre-apple = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui-pre-macos = { git = "https://github.com/satchlj/acorn", branch = "main" }
 ```
+
+Apps follow acorn's `main` rather than pinning a commit: `tools/acorn.sh` runs
+`cargo update` on acorn before every tool, so each build and release takes the newest acorn.
 
 At startup:
 
