@@ -29,11 +29,5 @@ benches or tests), with three changes:
 Until gpui-kit 1.0 this was the `gpui-pre` 0.3.15 snapshot (vendor/gpui-pre); the same three
 changes carried over to the official `gpui` 0.3.0.
 
-3. **An image takes its picture's shape only for a size left `auto`** (`src/elements/img.rs`).
-   Upstream gives every `img` the picture's aspect ratio. With both sizes set as percentages
-   (`size_full`) and a parent still being measured, the percentages can't resolve and the
-   aspect ratio decides the height instead, so a portrait picture in a square `object_fit`
-   box (a round avatar) grew out of it into a pill.
-
 Applied with `[patch.crates-io]` in the workspace `Cargo.toml`. To update GPUI, copy the new
 release's `src` over this folder and reapply the changes (search for `Acorn:`).

@@ -23,7 +23,7 @@ acorn-kit = { path = "crates/acorn-kit" }
 [profile.dev.package."*"]
 opt-level = 2
 
-# GPUI's core, its macOS renderer and platform, and its Linux platform, patched (see
+# GPUI's core, its macOS renderer and platform, and its Linux platform and renderer, patched (see
 # vendor/*/ACORN.md). Apps apply the same patch in their own workspace (a [patch] only counts
 # in the root workspace).
 [patch.crates-io]
@@ -31,3 +31,4 @@ gpui = { path = "vendor/gpui" }
 gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
 gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
 gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
