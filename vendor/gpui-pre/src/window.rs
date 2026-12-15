@@ -7308,6 +7308,17 @@ impl Window {
         self.platform_window.activate();
     }
 
+    // Acorn: activation with a handed-over token (ACORN.md).
+    /// Activates the window with an activation token handed over by another process, such as a
+    /// second launch of this app forwarding its `XDG_ACTIVATION_TOKEN`. On Wayland the token is
+    /// what lets the compositor move focus; without one this is [`Self::activate_window`].
+    pub fn activate_window_with_token(&self, token: Option<String>) {
+        match token.filter(|t| !t.is_empty()) {
+            Some(t) => self.platform_window.activate_with_token(t),
+            None => self.platform_window.activate(),
+        }
+    }
+
     /// Requests that the operating system draw attention to this window.
     pub fn request_attention(&self) {
         self.platform_window.request_attention();

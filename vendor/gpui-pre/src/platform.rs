@@ -1334,6 +1334,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
+    // Acorn: activation with a handed-over token (ACORN.md).
+    /// Activates the window with an activation token another process was launched with (Wayland's
+    /// `XDG_ACTIVATION_TOKEN`), which lets the compositor give it focus. Elsewhere, [`Self::activate`].
+    fn activate_with_token(&self, token: String) {
+        let _ = token;
+        self.activate();
+    }
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;

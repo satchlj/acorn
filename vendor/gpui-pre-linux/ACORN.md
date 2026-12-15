@@ -1,6 +1,6 @@
 # gpui-pre-linux 0.3.15, patched for Acorn apps (first made for Puzil)
 
-GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), with one change:
+GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), with two changes:
 
 1. **The xkb keymap is handed to apps** (`src/linux/keyboard.rs`, `src/gpui_linux.rs`,
    `src/linux.rs`, and one line in each of `src/linux/wayland/client.rs` and
@@ -9,6 +9,11 @@ GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), w
    and the layout in effect, and `gpui_linux::xkbcommon` is the xkbcommon it's from.
    acorn-spell uses it to know which letters sit on neighbouring keys, so autocorrect only
    swaps a letter for one a finger could have slipped to.
+
+2. **A window can be activated with another process's token** (`src/linux/wayland/window.rs`):
+   `activate_with_token` passes a token handed over by a second launch (its
+   `XDG_ACTIVATION_TOKEN`) to `xdg_activation_v1.activate`, so the compositor focuses the
+   running window. See gpui-pre's `Window::activate_window_with_token`.
 
 Applied with `[patch.crates-io]` in the workspace `Cargo.toml`. To update GPUI, copy the new
 release over this folder and reapply the changes (search for `Acorn:`).

@@ -1912,6 +1912,17 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    // Acorn: activation with a token another launch handed over (ACORN.md).
+    fn activate_with_token(&self, token: String) {
+        let state = self.borrow();
+        if let Some(activation) = state.globals.activation.as_ref() {
+            activation.activate(token, &state.surface);
+            return;
+        }
+        drop(state);
+        self.activate();
+    }
+
     fn request_attention(&self) {}
 
     fn is_active(&self) -> bool {
