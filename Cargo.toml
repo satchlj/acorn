@@ -11,7 +11,7 @@ repository = "https://github.com/satchlj/acorn"
 publish = false
 
 [workspace.dependencies]
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
@@ -23,10 +23,11 @@ acorn-kit = { path = "crates/acorn-kit" }
 [profile.dev.package."*"]
 opt-level = 2
 
-# GPUI's macOS renderer and platform, patched (see vendor/*/ACORN.md). Apps apply the same
-# patch in their own workspace (a [patch] only counts in the root workspace).
+# GPUI's core, its macOS renderer and platform, and its Linux platform, patched (see
+# vendor/*/ACORN.md). Apps apply the same patch in their own workspace (a [patch] only counts
+# in the root workspace).
 [patch.crates-io]
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
-gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
-gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui = { path = "vendor/gpui" }
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

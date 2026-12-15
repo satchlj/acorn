@@ -16,8 +16,9 @@ inside [Puzil](https://github.com/satchlj/puzil), a Zulip client.
 | `acorn-rich` | Rich message text: a block/inline document model, chat Markdown, and paragraphs that wrap inline atoms (typeset math with the `math` feature, custom emoji, pills, badges, reserved slots) like letters, with selection and links |
 | `acorn-images` | Cached remote pictures (avatars, icons, inline images) behind an app-supplied fetch, with generated avatars as defaults |
 
-`vendor/` holds GPUI's macOS renderer and platform crates with patches that cut memory and
-idle wakeups (see `vendor/*/ACORN.md`); an app applies them with a `[patch.crates-io]` in its
+`vendor/` holds GPUI's core, its macOS renderer and platform, and its Linux platform, with
+patches for window zoom, cross-process window activation, image sizing, launch time and memory
+(see `vendor/*/ACORN.md`); an app applies them with a `[patch.crates-io]` in its
 workspace. `tools/` holds the build and release scripts (`.app` bundle and zip, AppImage,
 Linux install, public-source release), configured per app by an `acorn-app.env`, and
 `tools/fonts/` the generators for acorn-rich's spacer and inline-mono fonts.
@@ -30,8 +31,10 @@ acorn-app = { git = "https://github.com/satchlj/acorn", branch = "main" }
 acorn-kit = { git = "https://github.com/satchlj/acorn", branch = "main" }
 
 [patch.crates-io]
-gpui-pre-apple = { git = "https://github.com/satchlj/acorn", branch = "main" }
-gpui-pre-macos = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_platform_apple = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_platform_macos = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_platform_linux = { git = "https://github.com/satchlj/acorn", branch = "main" }
 ```
 
 Apps follow acorn's `main` rather than pinning a commit: `tools/acorn.sh` runs

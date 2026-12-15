@@ -2,7 +2,7 @@
 //! tell a slip of the finger (tesr → test) from a different word (zulip → tulip).
 //!
 //! On Linux the keys are read from the xkb keymap the display server sent GPUI (Acorn's
-//! patched gpui-pre-linux hands it over): what each physical key of the three letter rows
+//! patched gpui_platform_linux hands it over): what each physical key of the three letter rows
 //! types on the layout in effect. Elsewhere, or before a keymap arrives, nothing is known and
 //! autocorrect leaves wrong letters alone.
 
@@ -43,13 +43,13 @@ pub(crate) fn set_test_rows(rows: &[&str]) {
 
 #[cfg(all(not(test), target_os = "linux"))]
 fn rows() -> Option<Rows> {
-    gpui_linux::with_xkb_keymap(read_rows)
+    gpui_platform_linux::with_xkb_keymap(read_rows)
 }
 
 /// What the letter rows type on a keymap's layout `layout`.
 #[cfg(target_os = "linux")]
-fn read_rows(keymap: &gpui_linux::xkbcommon::xkb::Keymap, layout: u32) -> Rows {
-    use gpui_linux::xkbcommon::xkb;
+fn read_rows(keymap: &gpui_platform_linux::xkbcommon::xkb::Keymap, layout: u32) -> Rows {
+    use gpui_platform_linux::xkbcommon::xkb;
     // evdev codes of each row from its left letter key (Q on QWERTY) to the right end; xkb's
     // codes are 8 higher.
     [16..=27u32, 30..=40, 44..=53]
@@ -87,7 +87,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn reads_xkb_layouts() {
-        use gpui_linux::xkbcommon::xkb;
+        use gpui_platform_linux::xkbcommon::xkb;
         let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
         let rows = |layout: &str, variant: &str| {
             let km = xkb::Keymap::new_from_names(&ctx, "evdev", "", layout, variant, None, xkb::KEYMAP_COMPILE_NO_FLAGS).unwrap();
