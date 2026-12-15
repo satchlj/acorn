@@ -1,17 +1,17 @@
 //! ↑ on a text field's first line goes to the start of its text, ↓ on its last line to the
-//! end (as in macOS text fields). The field's own ↑/↓ only move between lines, so when one
-//! leaves the cursor where it was, the cursor goes to that end instead.
+//! end (as in macOS text fields). The field's own ↑/↓ only move between lines (gpui-kit reaches
+//! the ends itself on macOS alone), so when one of them leaves the cursor where it was, the
+//! cursor goes to that end instead.
 //!
-//! Bound in the fields' context ahead of their own ↑/↓ but behind the composer's (lists that
-//! use the arrows still get them first). The handler sits at the window's root, which can't
-//! see the focused field, so every field is tracked here as it's made.
+//! Works in every window with nothing to wire up: the cursor is noted before a plain ↑/↓ is
+//! dispatched and checked after, and only when the field's own move handled the key (a list
+//! that takes the arrows first, such as a suggestion popup, is left alone). Every field is
+//! tracked here as it's made, since a keystroke doesn't say which entity has focus.
 
 use gpui_kit::{
-    component::input::{InputState, MoveToEnd, MoveToStart, TextareaState},
+    component::input::{InputState, MoveDown, MoveToEnd, MoveToStart, MoveUp, TextareaState},
     *,
 };
-
-actions!(edge_keys, [EdgeUp, EdgeDown]);
 
 #[derive(Clone)]
 enum Field {
@@ -37,47 +37,55 @@ impl Field {
 }
 
 #[derive(Default)]
-struct Fields(Vec<Field>);
+struct Fields {
+    all: Vec<Field>,
+    /// The focused field and its cursor, noted as a plain ↑/↓ arrives.
+    before: Option<(Field, usize)>,
+}
 
 impl Global for Fields {}
 
-/// Call after the text fields' own bindings and before the composer's.
 pub fn bind_keys(cx: &mut App) {
     cx.set_global(Fields::default());
     cx.observe_new::<InputState>(|_, _, cx| {
         let w = cx.entity().downgrade();
-        cx.update_global::<Fields, _>(|f, _| f.0.push(Field::Input(w)));
+        cx.update_global::<Fields, _>(|f, _| f.all.push(Field::Input(w)));
     })
     .detach();
     cx.observe_new::<TextareaState>(|_, _, cx| {
         let w = cx.entity().downgrade();
-        cx.update_global::<Fields, _>(|f, _| f.0.push(Field::Area(w)));
+        cx.update_global::<Fields, _>(|f, _| f.all.push(Field::Area(w)));
     })
     .detach();
-    cx.bind_keys([KeyBinding::new("up", EdgeUp, Some("Input")), KeyBinding::new("down", EdgeDown, Some("Input"))]);
-}
-
-/// For the window's root: `.on_action(|_: &EdgeUp, w, cx| edge_keys::handle(false, w, cx))`.
-pub fn handle(down: bool, window: &mut Window, cx: &mut App) {
-    // The field's own ↑/↓ runs next either way.
-    cx.propagate();
-    let field = {
-        let fields = cx.global::<Fields>();
-        fields.0.iter().find(|f| f.focused(window, cx)).cloned()
-    };
-    cx.update_global::<Fields, _>(|f, cx| f.0.retain(|x| x.state(cx).is_some()));
-    let Some(field) = field else { return };
-    let Some((before, sel)) = field.state(cx) else { return };
-    if !sel.is_empty() {
-        return;
-    }
-    window.defer(cx, move |window, cx| {
+    cx.intercept_keystrokes(|e, window, cx| {
+        let k = &e.keystroke;
+        let arrow = (k.key == "up" || k.key == "down") && !k.modifiers.modified();
+        let before = arrow
+            .then(|| {
+                let field = cx.global::<Fields>().all.iter().find(|f| f.focused(window, cx)).cloned()?;
+                let (cursor, sel) = field.state(cx)?;
+                sel.is_empty().then_some((field, cursor))
+            })
+            .flatten();
+        cx.update_global::<Fields, _>(|f, cx| {
+            f.all.retain(|x| x.state(cx).is_some());
+            f.before = before;
+        });
+    })
+    .detach();
+    cx.observe_keystrokes(|e, window, cx| {
+        let Some((field, before)) = cx.update_global::<Fields, _>(|f, _| f.before.take()) else { return };
+        let Some(action) = e.action.as_ref() else { return };
+        let target: Box<dyn Action> = if action.partial_eq(&MoveUp) {
+            Box::new(MoveToStart)
+        } else if action.partial_eq(&MoveDown) {
+            Box::new(MoveToEnd)
+        } else {
+            return;
+        };
         if field.state(cx).is_some_and(|(after, _)| after == before) {
-            if down {
-                window.dispatch_action(Box::new(MoveToEnd), cx);
-            } else {
-                window.dispatch_action(Box::new(MoveToStart), cx);
-            }
+            window.dispatch_action(target, cx);
         }
-    });
+    })
+    .detach();
 }

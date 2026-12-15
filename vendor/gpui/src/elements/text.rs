@@ -609,9 +609,15 @@ pub(crate) struct TextMeasure {
     scale_factor: f32,
     font_generation: usize,
     element_state: TextLayout,
+    /// Acorn: where the first line's baseline sits below the top, from the last measurement.
+    baseline: std::cell::Cell<Option<Pixels>>,
 }
 
 impl TextMeasure {
+    fn first_baseline(&self) -> Option<Pixels> {
+        self.baseline.get()
+    }
+
     /// Takes over the lines `previous` measured, so a text element that hasn't changed
     /// since the last frame can paint without being measured again.
     fn reuse_measurement(&mut self, previous: &mut TextMeasure) -> bool {
@@ -642,6 +648,7 @@ impl TextMeasure {
         };
         measured.bounds = None;
         *self.element_state.0.borrow_mut() = Some(measured);
+        self.baseline.set(previous.baseline.get());
         true
     }
 
@@ -765,6 +772,10 @@ impl TextMeasure {
             .map(|lines| (lines, len))
             .unwrap_or_default();
 
+        // Lines centre their glyphs' ascent and descent in the line height (see `Line::paint`).
+        self.baseline.set(lines.first().map(|line| {
+            (line_height - line.layout.ascent() - line.layout.descent()) / 2. + line.layout.ascent()
+        }));
         let mut size: Size<Pixels> = Size::default();
         for line in &lines {
             let line_size = line.size(line_height);
@@ -820,6 +831,7 @@ impl TextLayout {
             &crate::Style::default(),
             self.measurement(text, runs, window),
             TextMeasure::reuse_measurement,
+            TextMeasure::first_baseline,
             TextMeasure::measure,
         )
     }
@@ -852,6 +864,7 @@ impl TextLayout {
             scale_factor: window.scale_factor(),
             font_generation: window.text_system().font_generation(),
             element_state: self.clone(),
+            baseline: Default::default(),
         }
     }
 

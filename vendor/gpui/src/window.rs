@@ -6182,6 +6182,7 @@ impl Window {
             &style,
             (),
             |_, _| false,
+            |_| None,
             move |_, known_dimensions, available_space, _, window, cx| {
                 measure(known_dimensions, available_space, window, cx)
             },
@@ -6212,6 +6213,7 @@ impl Window {
             &style,
             key,
             |key, previous| key == previous,
+            |_| None,
             move |_, known_dimensions, available_space, _, window, cx| {
                 measure(known_dimensions, available_space, window, cx)
             },
@@ -6226,6 +6228,7 @@ impl Window {
         style: &Style,
         key: K,
         reuse: fn(&mut K, &mut K) -> bool,
+        baseline: fn(&K) -> Option<Pixels>,
         measure: F,
     ) -> LayoutId
     where
@@ -6252,6 +6255,7 @@ impl Window {
             scale_factor,
             key,
             reuse,
+            baseline,
             measure,
         )
     }

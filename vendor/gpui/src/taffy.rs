@@ -36,6 +36,10 @@ trait Measure: Any {
         window: &mut Window,
         cx: &mut App,
     ) -> Size<Pixels>;
+
+    /// Acorn: how far below the node's top its first line of text sits, as of its last
+    /// measurement (text knows; other nodes don't).
+    fn first_baseline(&self) -> Option<Pixels>;
 }
 
 /// Replaces `previous` in place when it already holds a `KeyedMeasure<K, F>`, returning
@@ -49,6 +53,7 @@ fn replace_measure_in_place<K, F>(
     previous: &mut NodeContext,
     mut key: K,
     reuse: fn(&mut K, &mut K) -> bool,
+    baseline: fn(&K) -> Option<Pixels>,
     measure: F,
 ) -> Result<bool, (K, F)>
 where
@@ -71,10 +76,11 @@ where
     let reused = reuse(&mut key, &mut previous.key);
     previous.key = key;
     previous.measure = measure;
+    previous.baseline = baseline;
     Ok(reused)
 }
 
-fn box_measure<K, F>(key: K, measure: F) -> NodeContext
+fn box_measure<K, F>(key: K, baseline: fn(&K) -> Option<Pixels>, measure: F) -> NodeContext
 where
     K: 'static,
     F: FnMut(
@@ -87,7 +93,7 @@ where
         ) -> Size<Pixels>
         + 'static,
 {
-    let measure: Box<dyn Measure> = Box::new(KeyedMeasure { key, measure });
+    let measure: Box<dyn Measure> = Box::new(KeyedMeasure { key, measure, baseline });
     #[cfg(feature = "stacker")]
     let measure = StackSafe::new(measure);
     measure
@@ -97,6 +103,8 @@ where
 struct KeyedMeasure<K, F> {
     key: K,
     measure: F,
+    /// Acorn: the first baseline the key holds after measuring.
+    baseline: fn(&K) -> Option<Pixels>,
 }
 
 impl<K, F> Measure for KeyedMeasure<K, F>
@@ -128,6 +136,10 @@ where
             window,
             cx,
         )
+    }
+
+    fn first_baseline(&self) -> Option<Pixels> {
+        (self.baseline)(&self.key)
     }
 }
 
@@ -264,6 +276,7 @@ impl TaffyLayoutEngine {
         scale_factor: f32,
         key: K,
         reuse: fn(&mut K, &mut K) -> bool,
+        baseline: fn(&K) -> Option<Pixels>,
         measure: F,
     ) -> LayoutId
     where
@@ -284,15 +297,15 @@ impl TaffyLayoutEngine {
         // Taffy cached from it; any other must invalidate them. Updating a same-type
         // context in place avoids allocating and freeing a Box on steady-state frames.
         let reused = if let Some(previous) = self.contexts.get_mut(key_id) {
-            match replace_measure_in_place(previous, key, reuse, measure) {
+            match replace_measure_in_place(previous, key, reuse, baseline, measure) {
                 Ok(reused) => reused,
                 Err((key, measure)) => {
-                    *previous = box_measure(key, measure);
+                    *previous = box_measure(key, baseline, measure);
                     false
                 }
             }
         } else {
-            self.contexts.insert(key_id, box_measure(key, measure));
+            self.contexts.insert(key_id, box_measure(key, baseline, measure));
             false
         };
         if !reused {
@@ -518,7 +531,10 @@ impl TaffyLayoutEngine {
                 available_space.into(),
                 |input, id, _, style| {
                     let node_context = contexts.get_mut(node_key(id));
-                    taffy::compute_leaf_layout(
+                    // Acorn: a measured node's first baseline goes to Taffy, so `items_baseline`
+                    // lines up text by where its glyphs sit instead of by the boxes' bottoms.
+                    let mut baseline = None;
+                    let mut output = taffy::compute_leaf_layout(
                         input,
                         style,
                         |_, _| 0.0,
@@ -553,9 +569,15 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
+                            baseline = node_context.first_baseline();
                             snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
                         },
-                    )
+                    );
+                    // Measured nodes (text) have no padding or border of their own.
+                    if let Some(baseline) = baseline {
+                        output.baselines.first = Some(baseline.0 * scale_factor);
+                    }
+                    output
                 },
             )
             .expect(EXPECT_MESSAGE);

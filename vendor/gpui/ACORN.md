@@ -1,7 +1,7 @@
 # gpui 0.3.0, patched for Acorn apps (first made for Puzil)
 
 GPUI's core crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), `src` only (no examples,
-benches or tests), with three changes:
+benches or tests), with four changes:
 
 1. **Window zoom: `Window::zoom` and `Window::set_zoom`** (`src/window.rs`, `src/platform.rs`).
    A zoomed window renders at `zoom` times the display's scale factor over a logical size
@@ -26,7 +26,14 @@ benches or tests), with three changes:
    aspect ratio decides the height instead, so a portrait picture in a square `object_fit`
    box (a round avatar) grew out of it into a pill.
 
-Until gpui-kit 1.0 this was the `gpui-pre` 0.3.15 snapshot (vendor/gpui-pre); the same three
+4. **Text tells layout where its baseline is** (`src/taffy.rs`, `src/elements/text.rs`,
+   `src/window.rs`). Taffy aligns `items_baseline` rows by each item's first baseline, but
+   GPUI never gave it one, so every text box counted as having its baseline at its bottom and
+   a smaller label beside a title sat low. A text element now records where its first line's
+   baseline falls (its glyphs' ascent and descent centred in the line height, as
+   `Line::paint` draws them) and the layout engine hands that to Taffy for the node.
+
+Until gpui-kit 1.0 this was the `gpui-pre` 0.3.15 snapshot (vendor/gpui-pre); the first three
 changes carried over to the official `gpui` 0.3.0.
 
 Applied with `[patch.crates-io]` in the workspace `Cargo.toml`. To update GPUI, copy the new
