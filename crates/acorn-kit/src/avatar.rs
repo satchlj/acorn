@@ -41,7 +41,7 @@ pub fn avatar_with(img: Option<Arc<RenderImage>>, size: f32, radius: Option<f32>
         Some(i) => {
             let fresh = just_arrived(&i);
             let id = ElementId::Integer(Arc::as_ptr(&i) as u64);
-            let pic = gpui_kit::img(ImageSource::Render(i)).object_fit(ObjectFit::Cover).size_full();
+            let pic = gpui_kit::img(ImageSource::Render(i)).object_fit(ObjectFit::Cover).size(px(size));
             let pic = match radius {
                 Some(r) => pic.rounded(px(r)),
                 None => pic.rounded_full(),

@@ -343,7 +343,13 @@ impl Element for Img {
 
                             let image_size = data.render_size(frame_index);
 
-                            if style.aspect_ratio.is_none() {
+                            // Acorn: the picture's shape only fills in a size left `auto`. Upstream
+                            // set it even when both were given, and where a percentage couldn't
+                            // resolve yet (a flex item being measured) the aspect ratio won, so a
+                            // portrait picture in a square `object_fit` box grew out of it.
+                            if style.aspect_ratio.is_none()
+                                && (matches!(style.size.width, Length::Auto) || matches!(style.size.height, Length::Auto))
+                            {
                                 style.aspect_ratio = Some(image_size.width / image_size.height);
                             }
 

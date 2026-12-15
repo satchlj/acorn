@@ -1,7 +1,7 @@
 # gpui-pre 0.3.15, patched for Acorn apps (first made for Puzil)
 
 GPUI's core crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), `src` only (no examples,
-benches or tests), with two changes:
+benches or tests), with three changes:
 
 1. **Window zoom: `Window::zoom` and `Window::set_zoom`** (`src/window.rs`, `src/platform.rs`).
    A zoomed window renders at `zoom` times the display's scale factor over a logical size
@@ -16,6 +16,12 @@ benches or tests), with two changes:
    launcher's `XDG_ACTIVATION_TOKEN`; the running instance needs that token to be given focus
    on Wayland. `PlatformWindow::activate_with_token` defaults to `activate`; the Wayland window
    in gpui-pre-linux implements it. acorn-app's `instance::serve` uses it.
+
+3. **An image takes its picture's shape only for a size left `auto`** (`src/elements/img.rs`).
+   Upstream gives every `img` the picture's aspect ratio. With both sizes set as percentages
+   (`size_full`) and a parent still being measured, the percentages can't resolve and the
+   aspect ratio decides the height instead, so a portrait picture in a square `object_fit`
+   box (a round avatar) grew out of it into a pill.
 
 Applied with `[patch.crates-io]` in the workspace `Cargo.toml`. To update GPUI, copy the new
 release's `src` over this folder and reapply the change (search for `Acorn:`).
