@@ -454,6 +454,9 @@ mod tests {
         let mut h = hun::Hun::with(dict, std::env::temp_dir().join("acorn-spell-test-none.txt"));
         assert!(h.check("received"));
         assert!(h.check("don’t"));
+        assert!(h.check("incentivizing"));
+        assert!(h.check("incentivized"));
+        assert!(h.check("codebase"));
         assert!(!h.check("recieved"));
         assert_eq!(h.suggest("recieved").first().map(String::as_str), Some("received"));
         let _ = std::fs::remove_file(std::env::temp_dir().join("acorn-spell-test-none.txt"));
