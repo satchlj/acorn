@@ -1,6 +1,7 @@
 //! The Markdown chat networks use, to [`Block`]s: **bold**, *italic*, ~~strike~~, `code`,
 //! [links](url), bare URLs, fenced code, `>` quotes, bullet and numbered lists, and
-//! headings. Markers that don't close stay as typed; single newlines are line breaks.
+//! headings, and Zulip's `spoiler` and `quote` fences, whose bodies are Markdown too. Markers
+//! that don't close stay as typed; single newlines are line breaks.
 
 use std::sync::Arc;
 
@@ -15,8 +16,17 @@ pub fn parse(src: &str) -> Vec<Block> {
 /// A message as one line of plain text, markup removed: for previews and notifications.
 pub fn plain(src: &str) -> String {
     let mut out = String::new();
-    for line in src.lines().filter(|l| !l.trim_start().starts_with("```")) {
-        let (_, rest) = line_kind(line);
+    for line in src.lines() {
+        let rest = match fence(line) {
+            Some((_, info)) => match info.strip_prefix("spoiler") {
+                Some(title) if title.is_empty() || title.starts_with(char::is_whitespace) => title.trim(),
+                _ => continue,
+            },
+            None => line_kind(line).1,
+        };
+        if rest.is_empty() {
+            continue;
+        }
         if !out.is_empty() {
             out.push(' ');
         }
@@ -57,6 +67,40 @@ fn line_kind(line: &str) -> (Kind, &str) {
     (Kind::Text, line)
 }
 
+/// Marks a spoiler's title may start with, which the app may draw as a tint.
+const TINTS: &[char] = &['🔴', '🟠', '🟡', '🟢', '🔵', '🟣', '⚫', '⚪', '🟤'];
+
+/// A fence line (three or more backticks): its length and info string.
+fn fence(line: &str) -> Option<(usize, &str)> {
+    let t = line.trim_start();
+    let n = t.bytes().take_while(|b| *b == b'`').count();
+    (n >= 3 && !t[n..].contains('`')).then(|| (n, t[n..].trim()))
+}
+
+/// Whether a fence's body is Markdown (Zulip's `spoiler` and `quote`), not code.
+fn container(word: &str) -> bool {
+    matches!(word, "spoiler" | "quote")
+}
+
+/// The line closing a fence `len` long whose body starts at `from`: a bare fence at least as
+/// long. In a code block every other line is text; in a container fences nest, as in Zulip.
+fn close(lines: &[&str], from: usize, len: usize, nests: bool) -> Option<usize> {
+    let mut j = from;
+    while j < lines.len() {
+        if let Some((n, info)) = fence(lines[j]) {
+            if info.is_empty() && n >= len {
+                return Some(j);
+            }
+            if nests {
+                let word = info.split_whitespace().next().unwrap_or("");
+                j = close(lines, j + 1, n, container(word))?;
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
 fn blocks(lines: &[&str]) -> Vec<Block> {
     let mut out = Vec::new();
     let mut para: Vec<&str> = Vec::new();
@@ -73,12 +117,23 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim_start();
-        if let Some(info) = trimmed.strip_prefix("```") {
+        if let Some((len, info)) = fence(line) {
             flush(&mut para, &mut out);
-            let lang = Some(info.trim().to_string()).filter(|l| !l.is_empty());
-            let end = (i + 1..lines.len()).find(|&j| lines[j].trim_start().starts_with("```"));
+            let (word, rest) = info.split_once(char::is_whitespace).map_or((info, ""), |(w, r)| (w, r.trim()));
+            let end = close(lines, i + 1, len, container(word));
             let body = &lines[i + 1..end.unwrap_or(lines.len())];
-            out.push(Block::Code { lang, lines: body.iter().map(|l| vec![(String::new(), l.to_string())]).collect() });
+            out.push(match word {
+                "spoiler" => Block::Spoiler {
+                    header: if rest.is_empty() { vec![] } else { vec![Block::Para(inline(rest))] },
+                    body: blocks(body),
+                    tint: rest.chars().next().filter(|c| TINTS.contains(c)),
+                },
+                "quote" => Block::Quote(blocks(body)),
+                _ => Block::Code {
+                    lang: Some(info.to_string()).filter(|l| !l.is_empty()),
+                    lines: body.iter().map(|l| vec![(String::new(), l.to_string())]).collect(),
+                },
+            });
             i = end.map_or(lines.len(), |e| e + 1);
             continue;
         }
@@ -327,5 +382,27 @@ mod tests {
         assert!(matches!(&b[2], Block::List { ordered: false, items, .. } if items.len() == 2));
         assert_eq!(b[3], Block::Heading(2, vec![t("Head")]));
         assert_eq!(b[4], Block::Quote(vec![Block::Para(vec![t("quoted")])]));
+    }
+
+    #[test]
+    fn spoilers_fold_markdown_and_nest_fences() {
+        let b = parse("```spoiler 🟢 Muse | Why\n**Bold** answer\n```python\nx = 1\n```\nafter\n```\nnext");
+        let Block::Spoiler { header, body, tint } = &b[0] else { panic!("{b:?}") };
+        assert_eq!(header, &[Block::Para(vec![t("🟢 Muse | Why")])]);
+        assert_eq!(*tint, Some('🟢'));
+        assert_eq!(body[0], Block::Para(vec![styled("Bold", |s| s.bold = true), t(" answer")]));
+        assert!(matches!(&body[1], Block::Code { lang: Some(l), lines } if l == "python" && lines.len() == 1));
+        assert_eq!(body[2], Block::Para(vec![t("after")]));
+        assert_eq!(b[1], Block::Para(vec![t("next")]));
+        assert_eq!(plain("```spoiler Why\nbecause\n```"), "Why because");
+    }
+
+    #[test]
+    fn code_closes_only_on_a_bare_fence_as_long() {
+        let b = parse("````\n```py\n```\n````\nend");
+        assert!(matches!(&b[0], Block::Code { lang: None, lines } if lines.len() == 2));
+        assert_eq!(b[1], Block::Para(vec![t("end")]));
+        let Block::Spoiler { header, .. } = &parse("```spoiler\nx\n```")[0] else { panic!() };
+        assert!(header.is_empty());
     }
 }
