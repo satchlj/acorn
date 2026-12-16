@@ -1,7 +1,8 @@
 //! The Markdown chat networks use, to [`Block`]s: **bold**, *italic*, ~~strike~~, `code`,
 //! [links](url), bare URLs, fenced code, `>` quotes, bullet and numbered lists, and
-//! headings, and Zulip's `spoiler` and `quote` fences, whose bodies are Markdown too. Markers
-//! that don't close stay as typed; single newlines are line breaks.
+//! headings, Zulip's `spoiler` and `quote` fences, whose bodies are Markdown too, and its math:
+//! `$$x^2$$` inline and `math` fences on lines of their own. Markers that don't close stay as
+//! typed; single newlines are line breaks.
 
 use std::sync::Arc;
 
@@ -122,6 +123,15 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
             let (word, rest) = info.split_once(char::is_whitespace).map_or((info, ""), |(w, r)| (w, r.trim()));
             let end = close(lines, i + 1, len, container(word));
             let body = &lines[i + 1..end.unwrap_or(lines.len())];
+            if matches!(word, "math" | "tex" | "latex") {
+                // Display math: one formula per run of lines, blank lines between, as in Zulip.
+                let text = body.join("\n");
+                for tex in text.split("\n\n").map(str::trim).filter(|t| !t.is_empty()) {
+                    out.push(Block::Math { tex: tex.to_string(), mathml: None });
+                }
+                i = end.map_or(lines.len(), |e| e + 1);
+                continue;
+            }
             out.push(match word {
                 "spoiler" => Block::Spoiler {
                     header: if rest.is_empty() { vec![] } else { vec![Block::Para(inline(rest))] },
@@ -244,6 +254,19 @@ pub fn inline(src: &str) -> Vec<Inline> {
             push(&mut out, &src[byte(i + 1)..byte(end)], Style { code: true, ..cur.clone() });
             i = end + 1;
             continue;
+        }
+
+        // $$TeX$$: inline math, as Zulip writes it.
+        if at(i, "$$")
+            && let Some(end) = (i + 2..chars.len()).find(|&j| at(j, "$$"))
+            && end > i + 2
+        {
+            let tex = src[byte(i + 2)..byte(end)].trim();
+            if !tex.is_empty() {
+                out.push(Inline::Math { tex: tex.to_string(), mathml: None });
+                i = end + 2;
+                continue;
+            }
         }
 
         // [label](url)
@@ -404,5 +427,20 @@ mod tests {
         assert_eq!(b[1], Block::Para(vec![t("end")]));
         let Block::Spoiler { header, .. } = &parse("```spoiler\nx\n```")[0] else { panic!() };
         assert!(header.is_empty());
+    }
+
+    #[test]
+    fn math_inline_and_display() {
+        let math = |tex: &str| Inline::Math { tex: tex.into(), mathml: None };
+        assert_eq!(inline("so $$x^2$$ grows, $$ $$ stays"), [t("so "), math("x^2"), t(" grows, $$ $$ stays")]);
+        let b = parse("```math\na = b\n\nc = d\n```\n```latex\n\\int f\n```");
+        assert_eq!(
+            b,
+            [
+                Block::Math { tex: "a = b".into(), mathml: None },
+                Block::Math { tex: "c = d".into(), mathml: None },
+                Block::Math { tex: "\\int f".into(), mathml: None },
+            ]
+        );
     }
 }
