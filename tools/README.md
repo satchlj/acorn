@@ -14,3 +14,5 @@ dependency during development and a git dependency on CI):
 
 `github/linux-appimages.yml` is a workflow to copy into the app's public repo: it builds the
 AppImages when a release is published and attaches them, signed for `acorn-update`.
+`github/macos-bundle.yml` does the same for macOS on an Apple Silicon runner (`macos-15`),
+importing the signing certificate from `PREFIX_MAC_CERT_P12` and `PREFIX_MAC_CERT_PASSWORD`.
