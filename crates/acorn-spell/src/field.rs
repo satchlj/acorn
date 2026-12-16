@@ -2,7 +2,7 @@
 //! a word as it's finished (Backspace straight after puts back what you typed), ⌘; (Ctrl+;
 //! off macOS) jumps to a misspelled word and lists its suggestions (↑↓, Enter or Tab to
 //! replace, ⌘; again for the next one, Esc to close), and right-clicking a word offers the
-//! same, with Cut, Copy and Paste.
+//! checker's guesses and Learn Spelling through the input's native context menu.
 //!
 //! A view owns a [`Spell`] per field and wraps the field's element with [`Spell::wrap`].
 //! The words themselves come from [`crate::check`].
@@ -10,7 +10,7 @@
 use std::{collections::HashSet, ops::Range, rc::Rc};
 
 use gpui_kit::{
-    component::input::{Copy, Cut, Enter, InputEvent, Paste, TextDecoration, TextareaState},
+    component::input::{Enter, InputEvent, SpellChecker, TextareaState},
     prelude::FluentBuilder as _,
     *,
 };
@@ -29,14 +29,27 @@ pub fn bind_keys(cx: &mut App) {
 /// Where a view keeps a field's [`Spell`], for the listeners.
 pub type Getter<V> = fn(&mut V) -> &mut Spell;
 
+struct Checker;
+
+impl SpellChecker for Checker {
+    fn misspelled_words(&self, text: &str, _: &App) -> Vec<Range<usize>> {
+        spell::mistakes(text)
+    }
+
+    fn guesses(&self, word: &str, _: &App) -> Vec<SharedString> {
+        spell::suggestions(word).into_iter().map(SharedString::from).collect()
+    }
+
+    fn learn(&self, word: &str, _: &mut App) {
+        spell::learn(word);
+    }
+}
+
 #[derive(Clone)]
 enum Choice {
     Replace(String),
     Learn,
     Ignore,
-    Cut,
-    Copy,
-    Paste,
 }
 
 impl Choice {
@@ -45,22 +58,16 @@ impl Choice {
             Choice::Replace(s) => s.clone(),
             Choice::Learn => format!("Learn “{word}”"),
             Choice::Ignore => "Ignore".into(),
-            Choice::Cut => "Cut".into(),
-            Choice::Copy => "Copy".into(),
-            Choice::Paste => "Paste".into(),
         }
     }
 }
 
 struct Popup {
-    /// The misspelled word (none for a right-click elsewhere: just Cut, Copy, Paste).
-    word: Option<(Range<usize>, String)>,
+    word: (Range<usize>, String),
     items: Vec<Choice>,
     sel: usize,
-    /// A right-click menu, at the pointer; otherwise ⌘;'s list, above the field.
-    at: Option<Point<Pixels>>,
     /// Where the cursor was before ⌘; selected the word, to put it back.
-    restore: Option<usize>,
+    restore: usize,
 }
 
 /// An autocorrection just made, so Backspace can take it back.
@@ -80,34 +87,32 @@ pub struct Spell {
     keep: HashSet<String>,
     /// The text as last seen, to tell typing from other changes.
     prev: String,
-    color: Hsla,
     /// Off for fields whose text isn't prose (none yet), and while a value is set from code.
     pub enabled: bool,
+    checker_enabled: bool,
     _sub: Subscription,
 }
 
 impl Spell {
-    pub fn new<V: 'static>(field: &Entity<TextareaState>, get: Getter<V>, theme: &Theme, window: &mut Window, cx: &mut Context<V>) -> Self {
+    pub fn new<V: 'static>(field: &Entity<TextareaState>, get: Getter<V>, _theme: &Theme, window: &mut Window, cx: &mut Context<V>) -> Self {
         let sub = cx.subscribe_in(field, window, move |v, _, e: &InputEvent, window, cx| {
             if let InputEvent::Change = e {
                 get(v).changed(window, cx);
                 cx.notify();
             }
         });
-        let weak = cx.weak_entity();
-        let input = field.downgrade();
-        field.update(cx, |f, _| {
-            f.on_context_menu(Rc::new(move |_, _, position, window, cx| {
-                let Some(offset) = input.upgrade().and_then(|i| i.read(cx).context_menu_offset()) else { return };
-                let _ = weak.update(cx, |v, cx| {
-                    get(v).open_menu(offset, position, window, cx);
-                    cx.notify();
-                });
-            }));
-        });
         let prev = field.read(cx).value().to_string();
-        let mut this = Self { field: field.clone(), popup: None, fix: None, keep: HashSet::new(), prev, color: theme.danger, enabled: true, _sub: sub };
-        this.underline(cx);
+        let mut this = Self {
+            field: field.clone(),
+            popup: None,
+            fix: None,
+            keep: HashSet::new(),
+            prev,
+            enabled: true,
+            checker_enabled: true,
+            _sub: sub,
+        };
+        this.sync_checker(cx);
         this
     }
 
@@ -115,8 +120,17 @@ impl Spell {
         self.field.read(cx).value().to_string()
     }
 
-    /// After the text changed: undo an autocorrection (Backspace), make one (a word just
-    /// finished), and redraw the underlines.
+    /// Install or clear gpui-kit's spell checker (which draws the wavy underlines and feeds
+    /// the right-click context menu). Calling it again also drops the field's cached ranges
+    /// after Learn or Ignore.
+    fn sync_checker(&mut self, cx: &mut App) {
+        self.checker_enabled = self.enabled;
+        let checker: Option<Rc<dyn SpellChecker>> = self.enabled.then(|| Rc::new(Checker) as Rc<dyn SpellChecker>);
+        self.field.update(cx, |f, cx| f.set_spell_checker(checker, cx));
+    }
+
+    /// After the text changed: undo an autocorrection (Backspace) or make one (a word just
+    /// finished).
     fn changed(&mut self, window: &mut Window, cx: &mut App) {
         let text = self.text(cx);
         if text == self.prev {
@@ -126,7 +140,7 @@ impl Spell {
         let cursor = self.field.read(cx).cursor();
         if !self.enabled {
             self.prev = text;
-            return self.underline(cx);
+            return;
         }
         if let Some(fix) = self.fix.take()
             && text == fix.after_backspace
@@ -142,7 +156,6 @@ impl Spell {
             self.autocorrect(&text, cursor, window, cx);
         }
         self.prev = self.text(cx);
-        self.underline(cx);
     }
 
     /// If one character was just typed and it ends a word (a space or punctuation), and
@@ -180,40 +193,25 @@ impl Spell {
         });
     }
 
-    /// Wavy underlines under the misspelled words, except one still being typed (the word
-    /// the cursor is at the end of).
-    fn underline(&mut self, cx: &mut App) {
-        let text = self.text(cx);
-        let cursor = self.field.read(cx).cursor();
-        let style = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(self.color), wavy: true }), ..Default::default() };
-        let marks: Vec<TextDecoration> = if self.enabled {
-            spell::mistakes(&text)
-                .into_iter()
-                .filter(|r| !(r.end == cursor && self.popup.is_none() && typing_at(&text, cursor)))
-                .map(|r| TextDecoration::new(r, style))
-                .collect()
-        } else {
-            vec![]
-        };
-        self.field.update(cx, |f, cx| f.set_decorations(marks, cx));
-    }
-
     /// ⌘;: the misspelled word at or before the cursor (the next one when the list is
     /// already open), selected, with its suggestions.
     fn next(&mut self, window: &mut Window, cx: &mut App) {
+        if !self.enabled {
+            return self.close(window, cx);
+        }
         let text = self.text(cx);
         let all = spell::mistakes(&text);
         if all.is_empty() {
             return self.close(window, cx);
         }
         let (cursor, restore) = match &self.popup {
-            Some(Popup { word: Some((r, _)), at: None, restore, .. }) => (r.end, *restore),
-            _ => {
+            Some(Popup { word: (r, _), restore, .. }) => (r.end, *restore),
+            None => {
                 let c = self.field.read(cx).cursor();
-                (c, Some(c))
+                (c, c)
             }
         };
-        let r = if self.popup.as_ref().is_some_and(|p| p.at.is_none()) {
+        let r = if self.popup.is_some() {
             all.iter().find(|r| r.start >= cursor).or(all.first()).cloned()
         } else {
             all.iter().rev().find(|r| r.start <= cursor).or(all.first()).cloned()
@@ -223,62 +221,47 @@ impl Spell {
         let mut items: Vec<Choice> = spell::suggestions(&word).into_iter().map(Choice::Replace).collect();
         items.extend([Choice::Learn, Choice::Ignore]);
         self.field.update(cx, |f, cx| f.set_selected_range(r.clone(), cx));
-        self.popup = Some(Popup { word: Some((r, word)), items, sel: 0, at: None, restore });
-    }
-
-    /// A right-click at `offset`.
-    fn open_menu(&mut self, offset: usize, position: Point<Pixels>, _: &mut Window, cx: &mut App) {
-        let text = self.text(cx);
-        let word = spell::mistakes(&text).into_iter().find(|r| r.start <= offset && offset <= r.end).map(|r| (r.clone(), text[r].to_string()));
-        let mut items: Vec<Choice> = Vec::new();
-        if let Some((_, w)) = &word {
-            items.extend(spell::suggestions(w).into_iter().map(Choice::Replace));
-            items.extend([Choice::Learn, Choice::Ignore]);
-        }
-        items.extend([Choice::Cut, Choice::Copy, Choice::Paste]);
-        self.popup = Some(Popup { word, items, sel: 0, at: Some(position), restore: None });
+        self.popup = Some(Popup { word: (r, word), items, sel: 0, restore });
     }
 
     fn close(&mut self, _: &mut Window, cx: &mut App) {
-        if let Some(Popup { restore: Some(c), .. }) = self.popup.take() {
-            self.field.update(cx, |f, cx| f.set_selected_range(c..c, cx));
+        if let Some(Popup { restore, .. }) = self.popup.take() {
+            self.field.update(cx, |f, cx| f.set_selected_range(restore..restore, cx));
         }
-        self.underline(cx);
     }
 
     fn choose(&mut self, i: usize, window: &mut Window, cx: &mut App) {
         let Some(p) = self.popup.take() else { return };
         let Some(choice) = p.items.get(i).cloned() else { return };
-        let word = p.word.clone();
+        let (r, w) = p.word.clone();
         let restore = p.restore;
-        match (choice, word) {
-            (Choice::Replace(s), Some((r, w))) => {
+        match choice {
+            Choice::Replace(s) => {
                 self.replace(r.clone(), &s, window, cx);
                 let shift = s.len() as isize - w.len() as isize;
-                let c = match restore {
-                    Some(c) if c >= r.end => (c as isize + shift) as usize,
-                    Some(c) if c <= r.start => c,
-                    _ => r.start + s.len(),
+                let c = if restore >= r.end {
+                    (restore as isize + shift) as usize
+                } else if restore <= r.start {
+                    restore
+                } else {
+                    r.start + s.len()
                 };
                 self.field.update(cx, |f, cx| f.set_selected_range(c..c, cx));
                 self.prev = self.text(cx);
             }
-            (Choice::Learn, Some((_, w))) => {
+            Choice::Learn => {
                 spell::learn(&w);
                 self.popup = Some(p);
                 self.close(window, cx);
+                self.sync_checker(cx);
             }
-            (Choice::Ignore, Some((_, w))) => {
+            Choice::Ignore => {
                 spell::ignore(&w);
                 self.popup = Some(p);
                 self.close(window, cx);
+                self.sync_checker(cx);
             }
-            (Choice::Cut, _) => window.dispatch_action(Box::new(Cut), cx),
-            (Choice::Copy, _) => window.dispatch_action(Box::new(Copy), cx),
-            (Choice::Paste, _) => window.dispatch_action(Box::new(Paste), cx),
-            _ => {}
         }
-        self.underline(cx);
     }
 
     fn step(&mut self, by: isize) {
@@ -288,11 +271,10 @@ impl Spell {
         }
     }
 
-    /// The field's element, with the keys and the suggestion list or menu around it.
+    /// The field's element, with the keys and the suggestion list around it.
     pub fn wrap<V: 'static>(&mut self, field: impl IntoElement, get: Getter<V>, theme: &Rc<Theme>, window: &Window, cx: &mut Context<V>) -> Div {
-        if self.color != theme.danger {
-            self.color = theme.danger;
-            self.underline(cx);
+        if self.enabled != self.checker_enabled {
+            self.sync_checker(cx);
         }
         // Text set from code (`set_value` reports no change): a cleared composer, a chosen
         // suggestion. Typing is left to the change events, which autocorrect needs.
@@ -302,10 +284,10 @@ impl Spell {
         }
         let t = theme.clone();
         let popup = self.popup.as_ref().map(|p| {
-            let word = p.word.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
+            let (_, word) = &p.word;
             let mut rows: Vec<AnyElement> = Vec::new();
             for (i, c) in p.items.iter().enumerate() {
-                let gap = i > 0 && matches!(c, Choice::Learn | Choice::Cut) && !matches!(p.items[i - 1], Choice::Ignore | Choice::Learn) || (matches!(c, Choice::Cut) && i > 0);
+                let gap = i > 0 && matches!(c, Choice::Learn) && !matches!(p.items[i - 1], Choice::Ignore | Choice::Learn);
                 if gap {
                     rows.push(div().h(px(1.)).mx_2().my_1().bg(t.border).into_any_element());
                 }
@@ -324,7 +306,7 @@ impl Spell {
                         .when(bold, |d| d.font_weight(FontWeight::MEDIUM))
                         .when(i == p.sel, |d| d.bg(t.bg_selected))
                         .hover(|d| d.bg(t.bg_selected.opacity(0.6)))
-                        .child(c.label(&word))
+                        .child(c.label(word))
                         .on_click(cx.listener(move |v, _, window, cx| {
                             get(v).choose(i, window, cx);
                             cx.notify();
@@ -332,10 +314,9 @@ impl Spell {
                         .into_any_element(),
                 );
             }
-            if p.word.is_some() && p.items.iter().all(|c| !matches!(c, Choice::Replace(_))) {
+            if p.items.iter().all(|c| !matches!(c, Choice::Replace(_))) {
                 rows.insert(0, div().px_3().py_1().text_size(px(13.)).text_color(t.faint).child("No suggestions").into_any_element());
             }
-            let menu = p.at.is_some();
             let card = div()
                 .id("spell-card")
                 .min_w(px(200.))
@@ -351,20 +332,16 @@ impl Spell {
                 .text_size(px(14.))
                 .occlude()
                 .children(rows)
-                .when(!menu, |d| {
-                    d.child(div().px_3().pt_1().pb(px(2.)).text_size(px(12.)).text_color(t.faint).child(format!("↑↓ choose · Enter replaces · {} next · Esc", if cfg!(target_os = "macos") { "⌘;" } else { "Ctrl+;" })))
-                })
+                .child(div().px_3().pt_1().pb(px(2.)).text_size(px(12.)).text_color(t.faint).child(format!(
+                    "↑↓ choose · Enter replaces · {} next · Esc",
+                    if cfg!(target_os = "macos") { "⌘;" } else { "Ctrl+;" }
+                )))
                 // A click elsewhere closes it and leaves the cursor where that click puts it.
                 .on_mouse_down_out(cx.listener(move |v, _, _, cx| {
-                    let s = get(v);
-                    s.popup = None;
-                    s.underline(cx);
+                    get(v).popup = None;
                     cx.notify();
                 }));
-            match p.at {
-                Some(at) => deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element(),
-                None => div().absolute().bottom_full().left_0().mb_1().child(card).into_any_element(),
-            }
+            div().absolute().bottom_full().left_0().mb_1().child(card).into_any_element()
         });
         div()
             .relative()
@@ -379,13 +356,12 @@ impl Spell {
             }))
             .on_action(cx.listener(move |v, _: &FieldTab, window, cx| {
                 let s = get(v);
-                match &s.popup {
-                    Some(p) if p.at.is_none() => {
-                        let sel = p.sel;
-                        s.choose(sel, window, cx);
-                        cx.notify();
-                    }
-                    _ => cx.propagate(),
+                if let Some(p) = &s.popup {
+                    let sel = p.sel;
+                    s.choose(sel, window, cx);
+                    cx.notify();
+                } else {
+                    cx.propagate();
                 }
             }))
             .on_action(cx.listener(move |v, _: &FieldUp, _, cx| {
@@ -428,12 +404,6 @@ impl Spell {
         self.prev = self.text(cx);
         self.fix = None;
         self.popup = None;
-        self.underline(cx);
+        self.sync_checker(cx);
     }
-}
-
-/// Whether the cursor is at the end of a word still being typed (nothing after it on the
-/// line but the end of the text or a space).
-fn typing_at(text: &str, cursor: usize) -> bool {
-    text[cursor.min(text.len())..].chars().next().is_none_or(|c| c == '\n')
 }

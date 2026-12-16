@@ -535,6 +535,7 @@ impl Theme {
             c.colors.selection = t.selection;
             c.colors.popover = t.popover;
             c.colors.popover_foreground = t.fg;
+            c.colors.red = t.danger;
         });
     }
 
