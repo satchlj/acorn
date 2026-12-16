@@ -306,4 +306,13 @@ mod tests {
         let units = |p: Paragraph| p.text.chars().map(|c| 1u32 << (c as u32 - 0xE000)).sum::<u32>();
         assert!(units(a.finish(0.)).abs_diff(2 * units(b.finish(0.))) <= 2);
     }
+
+    #[test]
+    fn wide_atoms_keep_their_width() {
+        // Past 2^16 units (16 em) the largest spacer repeats rather than the slot being cut short.
+        let mut b = crate::Builder::new(16.);
+        b.pad(700., Default::default());
+        let units: u32 = b.finish(0.).text.chars().map(|c| 1u32 << (c as u32 - 0xE000)).sum();
+        assert_eq!(units, (700. * 4096. / 16.) as u32);
+    }
 }

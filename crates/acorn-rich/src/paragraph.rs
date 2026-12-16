@@ -159,10 +159,15 @@ impl Builder {
         self.links.push((range, target));
     }
 
-    /// Spacer code points for a width in px: its binary expansion in font units.
+    /// Spacer code points for a width in px: its binary expansion in font units, with the
+    /// largest glyph (2^15 units, 8 em) repeated for whatever is wider than that.
     fn spacer(&self, width_px: f32) -> String {
-        let units = (width_px * ATOM_UPEM / self.font_size).round().clamp(1., 65535.) as u32;
-        (0..16).filter(|k| units & (1 << k) != 0).map(|k| char::from_u32(0xE000 + k).unwrap()).collect()
+        let units = (width_px * ATOM_UPEM / self.font_size).round().max(1.) as u32;
+        let top = char::from_u32(0xE000 + 15).unwrap();
+        let rest = units % (1 << 15);
+        std::iter::repeat_n(top, (units >> 15) as usize)
+            .chain((0..15).filter(|k| rest & (1 << k) != 0).map(|k| char::from_u32(0xE000 + k).unwrap()))
+            .collect()
     }
 
     /// A slot `width` px wide holding `kind`. `height` and `ascent` place it on the line

@@ -1,7 +1,8 @@
 """Generate AcornAtoms.ttf: an invisible spacer font for reserving exact inline widths.
 
 Glyph for U+E000+k has advance 2**k font units (k = 0..15), with no outlines, so any
-width of 0..65535 units is a short run of these code points (its binary expansion).
+width of 0..65535 units is a short run of these code points (its binary expansion);
+wider slots repeat the 2**15 glyph.
 At font size S px, one unit is S / UPEM px. GPUI lays out the run normally and acorn-rich
 paints the real inline atom (math, emoji, pill, badge) into the reserved slot.
 
