@@ -33,6 +33,14 @@ benches or tests), with four changes:
    baseline falls (its glyphs' ascent and descent centred in the line height, as
    `Line::paint` draws them) and the layout engine hands that to Taffy for the node.
 
+5. **A pointer that has left the window hovers nothing** (`src/window.rs`,
+   `src/elements/div.rs`). On `MouseExited` upstream clears `on_hover`, but keeps the last
+   pointer position, and the next frame's hit test used it, so the element under it was
+   hovered again and stayed hovered after the pointer went to another window (a hover
+   toolbar stuck on, on Hyprland, whenever the pointer left fast enough that the last motion
+   event was still over it). `Window::mouse_in_window` is now false from `MouseExited` until
+   the next pointer event; while it is false hit tests are empty and tooltips don't open.
+
 Until gpui-kit 1.0 this was the `gpui-pre` 0.3.15 snapshot (vendor/gpui-pre); the first three
 changes carried over to the official `gpui` 0.3.0.
 
