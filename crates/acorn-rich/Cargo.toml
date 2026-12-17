@@ -18,3 +18,7 @@ math = ["ui", "dep:acorn-math"]
 gpui-kit = { workspace = true, optional = true }
 acorn-math = { path = "../acorn-math", optional = true }
 acorn-theme = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Mouse input simulated on a test window, for the selection gestures.
+gpui = { version = "0.3", features = ["test-support"] }

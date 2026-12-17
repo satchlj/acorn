@@ -3,6 +3,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     ops::Range,
     rc::Rc,
     sync::{Arc, OnceLock},
@@ -26,15 +27,50 @@ pub struct Pos {
     pub byte: usize,
 }
 
+/// What a drag extends a selection by: letters, or after a double or triple click, whole
+/// words or paragraphs.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Unit {
+    #[default]
+    Char,
+    Word,
+    Para,
+}
+
+/// Where a right-click on text landed: its position, and the link under it.
+#[derive(Clone, Debug)]
+pub struct ContextHit {
+    pub pos: Pos,
+    pub link: Option<Arc<str>>,
+}
+
+/// Painted paragraphs a selection keeps for copying, past which it forgets those outside it.
+const KEEP_PARAS: usize = 4096;
+
 /// A selection across paragraphs, shared by every paragraph of a list.
+///
+/// A drag selects letters, a double click a word and a triple click a paragraph (a drag
+/// after either goes on by words or paragraphs), Shift-click extends. The paragraphs painted
+/// with it are kept, so [`Selection::text`] copies a selection that runs off screen.
 #[derive(Default)]
 pub struct Selection {
     pub anchor: Option<Pos>,
     pub head: Option<Pos>,
     pub dragging: bool,
+    unit: Unit,
+    /// The word or paragraph a double or triple click selected, which a drag keeps.
+    origin: Option<(Pos, Pos)>,
+    paras: BTreeMap<(u64, usize), Rc<Paragraph>>,
+    /// The last right-click on text: for a context menu to [`take`](Option::take) as it opens.
+    pub context: Option<ContextHit>,
 }
 
 impl Selection {
+    /// A selection from `anchor` to `head`.
+    pub fn between(anchor: Pos, head: Pos) -> Self {
+        Self { anchor: Some(anchor), head: Some(head), ..Default::default() }
+    }
+
     pub fn ordered(&self) -> Option<(Pos, Pos)> {
         let (a, h) = (self.anchor?, self.head?);
         Some(if a <= h { (a, h) } else { (h, a) })
@@ -42,6 +78,114 @@ impl Selection {
 
     pub fn is_empty(&self) -> bool {
         self.ordered().is_none_or(|(a, b)| a == b)
+    }
+
+    /// Selects nothing.
+    pub fn clear(&mut self) {
+        self.anchor = None;
+        self.head = None;
+        self.dragging = false;
+        self.unit = Unit::Char;
+        self.origin = None;
+    }
+
+    /// Selects nothing and forgets the paragraphs painted so far: for when the list shows
+    /// other items (another chat), whose keys would mean something else.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.paras.clear();
+        self.context = None;
+    }
+
+    /// Whether `p` lies inside the selection.
+    pub fn contains(&self, p: Pos) -> bool {
+        self.ordered().is_some_and(|(a, b)| a != b && a <= p && p <= b)
+    }
+
+    /// Whether the selection covers any text of item `msg`.
+    pub fn touches(&self, msg: u64) -> bool {
+        self.ordered().is_some_and(|(a, b)| a != b && a.msg <= msg && msg <= b.msg)
+    }
+
+    /// Selects all the text of item `msg`, as far as it has been painted. False if none has.
+    pub fn select_item(&mut self, msg: u64) -> bool {
+        let of = || self.paras.range((msg, 0)..=(msg, usize::MAX));
+        let (Some(first), Some((last, len))) = (of().next().map(|(k, _)| k.1), of().next_back().map(|(k, p)| (k.1, p.text.len())))
+        else {
+            return false;
+        };
+        self.clear();
+        self.anchor = Some(Pos { msg, para: first, byte: 0 });
+        self.head = Some(Pos { msg, para: last, byte: len });
+        true
+    }
+
+    /// The selected text as it should be copied (atoms as their copy text, paragraphs on
+    /// lines of their own), or `None` when nothing is selected.
+    pub fn text(&self) -> Option<String> {
+        let (a, b) = self.ordered().filter(|(a, b)| a != b)?;
+        let mut out: Vec<String> = Vec::new();
+        for (&(msg, para), p) in self.paras.range((a.msg, a.para)..=(b.msg, b.para)) {
+            if let Some(r) = self.range_in(msg, para, p.text.len()) {
+                out.push(crate::paragraph::copy_text(p, r));
+            }
+        }
+        let text = out.join("\n");
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    fn remember(&mut self, msg: u64, para: usize, p: &Rc<Paragraph>) {
+        match self.paras.get(&(msg, para)) {
+            Some(q) if Rc::ptr_eq(q, p) => return,
+            _ => {}
+        }
+        if self.paras.len() >= KEEP_PARAS {
+            let sel = self.ordered();
+            self.paras.retain(|&(m, _), _| sel.is_some_and(|(a, b)| a.msg <= m && m <= b.msg));
+        }
+        self.paras.insert((msg, para), p.clone());
+    }
+
+    /// A press at `p` in `para`: `clicks` 2 selects the word there, 3 the paragraph.
+    fn press(&mut self, p: Pos, para: &Paragraph, clicks: usize, shift: bool) {
+        let unit = match clicks {
+            2 => Unit::Word,
+            n if n >= 3 => Unit::Para,
+            _ => Unit::Char,
+        };
+        self.dragging = true;
+        if unit == Unit::Char {
+            if !shift || self.anchor.is_none() {
+                self.anchor = Some(p);
+                self.unit = Unit::Char;
+                self.origin = None;
+            }
+            self.extend(p, para);
+            return;
+        }
+        let r = unit_at(unit, para, p.byte);
+        let (s, e) = (Pos { byte: r.start, ..p }, Pos { byte: r.end, ..p });
+        self.unit = unit;
+        self.origin = Some((s, e));
+        self.anchor = Some(s);
+        self.head = Some(e);
+    }
+
+    /// Moves the head to `p` in `para`, by the unit the press chose.
+    fn extend(&mut self, p: Pos, para: &Paragraph) {
+        match (self.unit, self.origin) {
+            (Unit::Char, _) | (_, None) => self.head = Some(p),
+            (unit, Some((s, e))) => {
+                let r = unit_at(unit, para, p.byte);
+                if p < s {
+                    self.anchor = Some(e);
+                    self.head = Some(Pos { byte: r.start, ..p });
+                } else {
+                    self.anchor = Some(s);
+                    self.head = Some(Pos { byte: r.end.max(p.byte), ..p });
+                }
+            }
+        }
     }
 
     /// The selected byte range within one paragraph, if any.
@@ -159,6 +303,61 @@ fn range_rects(layout: &TextLayout, text: &str, bounds: Bounds<Pixels>, range: R
     }
     out.push(Bounds::from_corners(point(bounds.left(), p1.y), point(p1.x, p1.y + lh)));
     out
+}
+
+/// What a double (`Word`) or triple (`Para`) click at byte `ix` selects. An atom (a formula,
+/// an emoji) is a word of its own; a word runs over letters, digits and `_'’`.
+fn unit_at(unit: Unit, para: &Paragraph, ix: usize) -> Range<usize> {
+    let text = para.text.as_ref();
+    let len = text.len();
+    if unit == Unit::Para {
+        return 0..len;
+    }
+    let ix = ix.min(len);
+    if let Some(a) = para.atoms.iter().find(|a| a.range.contains(&ix) && !matches!(a.kind, AtomKind::Pad)) {
+        return a.range.clone();
+    }
+    let in_atom = |i: usize| para.atoms.iter().any(|a| a.range.contains(&i));
+    #[derive(PartialEq)]
+    enum Class {
+        Word,
+        Space,
+        Other(char),
+    }
+    let class = |c: char| {
+        if c.is_alphanumeric() || matches!(c, '_' | '\'' | '’') {
+            Class::Word
+        } else if c.is_whitespace() || c == '\u{2060}' {
+            Class::Space
+        } else {
+            Class::Other(c)
+        }
+    };
+    // The letter under the pointer: the one before it at the end of the text.
+    let (at, c) = match text[ix..].chars().next() {
+        Some(c) => (ix, c),
+        None => match text[..ix].char_indices().next_back() {
+            Some(x) => x,
+            None => return ix..ix,
+        },
+    };
+    let k = class(c);
+    let mut start = at;
+    for (i, c) in text[..at].char_indices().rev() {
+        if class(c) != k || in_atom(i) {
+            break;
+        }
+        start = i;
+    }
+    let after = at + c.len_utf8();
+    let mut end = after;
+    for (i, c) in text[after..].char_indices() {
+        if class(c) != k || in_atom(after + i) {
+            break;
+        }
+        end = after + i + c.len_utf8();
+    }
+    start..end
 }
 
 fn hit(layout: &TextLayout, p: Point<Pixels>) -> usize {
@@ -356,26 +555,34 @@ impl Element for RichText {
         // Selection anchors live in the shared model, so they survive this element unmounting.
         let (msg, para_ix) = (self.msg, self.para_ix);
         let selection = self.selection.clone().unwrap_or_default();
+        selection.borrow_mut().remember(msg, para_ix, &para);
         {
             let selection = selection.clone();
             let layout = layout.clone();
             let hitbox = hitbox.clone();
+            let para = para.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
-                if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && hitbox.is_hovered(window) {
-                    let p = Pos { msg, para: para_ix, byte: hit(&layout, e.position) };
-                    let mut s = selection.borrow_mut();
-                    if !e.modifiers.shift || s.anchor.is_none() {
-                        s.anchor = Some(p);
+                if !hitbox.is_hovered(window) {
+                    return;
+                }
+                let p = Pos { msg, para: para_ix, byte: hit(&layout, e.position) };
+                match (phase, e.button) {
+                    (DispatchPhase::Bubble, MouseButton::Left) => {
+                        selection.borrow_mut().press(p, &para, e.click_count, e.modifiers.shift);
+                        window.refresh();
                     }
-                    s.head = Some(p);
-                    s.dragging = true;
-                    window.refresh();
+                    // Before the menu the app opens on the way back out.
+                    (DispatchPhase::Capture, MouseButton::Right) => {
+                        selection.borrow_mut().context = Some(ContextHit { pos: p, link: link_at(&para, &layout, e.position) });
+                    }
+                    _ => {}
                 }
             });
         }
         {
             let selection = selection.clone();
             let layout = layout.clone();
+            let para = para.clone();
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
                 if phase != DispatchPhase::Bubble || !selection.borrow().dragging {
                     return;
@@ -384,7 +591,7 @@ impl Element for RichText {
                 // through gutters and gaps still extends the selection.
                 if e.position.y >= bounds.top() && e.position.y < bounds.bottom() {
                     let p = Pos { msg, para: para_ix, byte: hit(&layout, e.position) };
-                    selection.borrow_mut().head = Some(p);
+                    selection.borrow_mut().extend(p, &para);
                     window.refresh();
                 }
             });
@@ -412,5 +619,120 @@ impl Element for RichText {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use gpui_kit::{black, font};
+
+    use super::{Pos, Selection, Unit, unit_at};
+    use crate::paragraph::{Builder, Paragraph, run};
+
+    fn para(text: &str) -> Paragraph {
+        let mut b = Builder::new(14.);
+        b.push(text, run(font("Figtree"), black()));
+        b.finish(20.)
+    }
+
+    fn word(text: &str, ix: usize) -> &str {
+        &text[unit_at(Unit::Word, &para(text), ix)]
+    }
+
+    #[test]
+    fn double_click_takes_the_word_or_the_gap() {
+        let t = "it's a well-made día, ok…";
+        assert_eq!(word(t, 1), "it's");
+        assert_eq!(word(t, 4), " ");
+        assert_eq!(word(t, 8), "well");
+        assert_eq!(word(t, 11), "-");
+        assert_eq!(word(t, 17), "día");
+        assert_eq!(word(t, t.len()), "…");
+    }
+
+    #[test]
+    fn copies_across_items_and_paragraphs() {
+        let mut s = Selection::default();
+        let (a, b, c) = (Rc::new(para("one two")), Rc::new(para("three")), Rc::new(para("four five")));
+        s.remember(1, 0, &a);
+        s.remember(1, 1, &b);
+        s.remember(2, 0, &c);
+        s.anchor = Some(Pos { msg: 1, para: 0, byte: 4 });
+        s.head = Some(Pos { msg: 2, para: 0, byte: 4 });
+        assert_eq!(s.text().as_deref(), Some("two\nthree\nfour"));
+        assert!(s.select_item(1));
+        assert_eq!(s.text().as_deref(), Some("one two\nthree"));
+        assert!(s.touches(1) && !s.touches(2));
+        s.clear();
+        assert_eq!(s.text(), None);
+    }
+
+    #[test]
+    fn a_drag_after_a_double_click_goes_by_words() {
+        let p = para("alpha beta gamma");
+        let mut s = Selection::default();
+        let at = |byte| Pos { msg: 0, para: 0, byte };
+        s.press(at(7), &p, 2, false);
+        assert_eq!(s.ordered(), Some((at(6), at(10))));
+        s.extend(at(12), &p);
+        assert_eq!(s.ordered(), Some((at(6), at(16))));
+        s.extend(at(1), &p);
+        assert_eq!(s.ordered(), Some((at(0), at(10))));
+    }
+}
+
+#[cfg(test)]
+mod gesture_tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::{Context, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, point, px};
+    use gpui_kit::{black, font};
+
+    use super::{RichColors, RichText, Selection};
+    use crate::paragraph::{Builder, run};
+
+    struct View(Rc<RefCell<Selection>>);
+
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut b = Builder::new(14.);
+            b.push("alpha beta gamma", run(font("Figtree"), black()));
+            let colors = RichColors {
+                fg: black(),
+                link: black(),
+                selection: black(),
+                passage: black(),
+                border: black(),
+                badge_bg: black(),
+                badge_mine_bg: black(),
+                badge_mine_border: black(),
+                badge_font: "Figtree".into(),
+            };
+            div().w(px(400.)).h(px(40.)).child(RichText::new(Rc::new(b.finish(20.)), Rc::new(colors)).selection(self.0.clone(), 7, 0))
+        }
+    }
+
+    #[gpui::test]
+    fn double_click_selects_a_word_and_right_click_records_where(cx: &mut TestAppContext) {
+        let sel = Rc::new(RefCell::new(Selection::default()));
+        let s2 = sel.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| View(s2.clone()));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        let at = point(px(2.), px(10.));
+        cx.simulate_click(at, Modifiers::default());
+        assert!(sel.borrow().is_empty());
+        cx.simulate_event(gpui::MouseDownEvent { position: at, modifiers: Modifiers::default(), button: MouseButton::Left, click_count: 2, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { position: at, modifiers: Modifiers::default(), button: MouseButton::Left, click_count: 2 });
+        assert_eq!(sel.borrow().text().as_deref(), Some("alpha"));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        let hit = sel.borrow_mut().context.take().expect("a right-click on text is recorded");
+        assert_eq!((hit.pos.msg, hit.pos.para), (7, 0));
+        assert!(hit.link.is_none());
+        // The selection survives the right-click, for the menu's Copy.
+        assert_eq!(sel.borrow().text().as_deref(), Some("alpha"));
     }
 }

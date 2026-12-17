@@ -6,7 +6,9 @@
 //!   math, custom emoji, pill padding, badges, or a plain reserved slot) painted into
 //!   exact-width runs of spacer glyphs, so they wrap like letters.
 //! - [`build`]: document inlines to paragraphs, in the app's colours and fonts.
-//! - [`element`]: the paragraph element, with selection, links and badge clicks.
+//! - [`element`]: the paragraph element, with links, badge clicks, and a [`Selection`] shared
+//!   by a list's paragraphs (drag, double and triple click, Shift-click, copy, and the link
+//!   under a right-click for the app's context menu).
 //!
 //! Register [`fonts`] once at startup. Without the `ui` feature (default on) only [`doc`]
 //! and [`markdown`] are built, with no GPUI.
@@ -24,7 +26,7 @@ pub mod paragraph;
 pub use build::{BuildCtx, ImageLookup, InlineColors, build, build_code, build_display_math, push_inlines};
 pub use doc::{Block, Inline, Media, MediaKind, MentionKind, Row, Style};
 #[cfg(feature = "ui")]
-pub use element::{BadgeHandler, LinkHandler, Pos, RichColors, RichText, Selection, USER_LINK, animation_frame};
+pub use element::{BadgeHandler, ContextHit, LinkHandler, Pos, RichColors, RichText, Selection, USER_LINK, animation_frame};
 #[cfg(feature = "ui")]
 pub use paragraph::{Atom, AtomKind, Builder, Mark, Paragraph, Seg, copy_text};
 
