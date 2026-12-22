@@ -25,7 +25,7 @@ pub fn plain(src: &str) -> String {
             },
             None => line_kind(line).1,
         };
-        if rest.is_empty() {
+        if rest.is_empty() || is_rule(line) {
             continue;
         }
         if !out.is_empty() {
@@ -34,6 +34,12 @@ pub fn plain(src: &str) -> String {
         crate::doc::inlines_text(&inline(rest), &mut out);
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a line is only drawn: three or more dashes (or `*`, `_`) and nothing else.
+fn is_rule(line: &str) -> bool {
+    let line = line.trim();
+    line.len() >= 3 && ['-', '*', '_'].iter().any(|m| line.chars().all(|c| c == *m))
 }
 
 enum Kind {
@@ -283,6 +289,18 @@ pub fn inline(src: &str) -> Vec<Inline> {
             }
         }
 
+        // <url>, as Slack writes them: the brackets are only its ends.
+        if c == '<'
+            && ["https://", "http://", "mailto:"].iter().any(|p| at(i + 1, p))
+            && let Some(end) = (i + 1..chars.len()).find(|&j| chars[j].1 == '>' || chars[j].1.is_whitespace())
+            && chars[end].1 == '>'
+        {
+            let url = &src[byte(i + 1)..byte(end)];
+            push(&mut out, url.trim_start_matches("mailto:"), Style { link: Some(Arc::from(url)), ..cur.clone() });
+            i = end + 1;
+            continue;
+        }
+
         // Bare URLs.
         if (at(i, "https://") || at(i, "http://")) && !prev.is_alphanumeric() {
             let mut end = (i..chars.len()).find(|&j| chars[j].1.is_whitespace()).unwrap_or(chars.len());
@@ -395,6 +413,21 @@ mod tests {
             .collect();
         assert_eq!(links, ["https://x.com/a", "https://y.org/b"]);
         assert_eq!(plain("see [docs](https://x.com/a)"), "see docs");
+    }
+
+    #[test]
+    fn bracketed_links_lose_their_brackets() {
+        let v = inline("see <https://x.com/a_b> now");
+        assert!(matches!(&v[1], Inline::Text { text, style } if text == "https://x.com/a_b" && style.link.as_deref() == Some("https://x.com/a_b")));
+        assert_eq!(plain("see <https://x.com/a_b> now"), "see https://x.com/a_b now");
+        assert_eq!(plain("a <b> c"), "a <b> c");
+        assert_eq!(plain("<https://x.com and more>"), "<https://x.com and more>");
+    }
+
+    #[test]
+    fn a_line_of_dashes_says_nothing() {
+        assert_eq!(plain("Done\n-------------\nAll good"), "Done All good");
+        assert_eq!(plain("--"), "--");
     }
 
     #[test]
