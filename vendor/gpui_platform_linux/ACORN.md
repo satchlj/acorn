@@ -1,6 +1,6 @@
 # gpui_platform_linux 0.3.0, patched for Acorn apps (first made for Puzil)
 
-GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), with two changes:
+GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), with three changes:
 
 1. **The xkb keymap is handed to apps** (`src/linux/keyboard.rs`, `src/gpui_platform_linux.rs`,
    `src/linux.rs`, and one line in each of `src/linux/wayland/client.rs` and
@@ -14,6 +14,11 @@ GPUI's Linux platform crate from crates.io (Apache-2.0, see `LICENSE-APACHE`), w
    `activate_with_token` passes a token handed over by a second launch (its
    `XDG_ACTIVATION_TOKEN`) to `xdg_activation_v1.activate`, so the compositor focuses the
    running window. See gpui's `Window::activate_window_with_token`.
+
+3. **A window resized while hidden is drawn at its new size right away**
+   (`src/linux/wayland/window.rs`, `set_size_and_scale`). It used to wait for the compositor's
+   frame callback, which a window on another workspace only gets once it's shown, so its last
+   frame appeared stretched to the new size for a moment first.
 
 Until gpui-kit 1.0 this was `gpui-pre-linux` 0.3.15 (vendor/gpui-pre-linux), whose library was
 named `gpui_linux`.

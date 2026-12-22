@@ -1568,6 +1568,13 @@ impl WaylandWindowStatePtr {
         if let Some(viewport) = &state.viewport {
             viewport.set_destination(f32::from(size.width) as i32, f32::from(size.height) as i32);
         }
+        // Acorn: the last frame would be stretched to the new size, and a hidden window's
+        // frame callback only comes once it's shown again. So the next redraw doesn't wait.
+        if state.visibility == WindowVisibility::Hidden
+            && self.frame_loop.get() == FrameLoop::AwaitingCallback
+        {
+            self.frame_loop.set(FrameLoop::Parked);
+        }
         update_window(state);
     }
 
