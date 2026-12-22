@@ -2,7 +2,10 @@
 //! choices, toggles, menus. They match the settings page and the sidebar menus.
 
 use gpui_kit::{
-    component::input::{Input, InputState},
+    component::{
+        ActiveTheme as _,
+        input::{Input, InputState},
+    },
     prelude::FluentBuilder as _,
     *,
 };
@@ -302,9 +305,11 @@ struct Tip {
 }
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = &self.theme;
+        // Drawn over the window rather than in it, a tooltip inherits none of its text style.
         div()
+            .font_family(cx.theme().font_family.clone())
             .max_w(px(320.))
             .px_2()
             .py_1()
@@ -313,7 +318,8 @@ impl Render for Tip {
             .border_color(t.border)
             .bg(t.popover)
             .shadow_md()
-            .text_size(px(13.))
+            // 13px at the components' usual text size, and in step with it.
+            .text_size(rems(13. / 16.))
             .text_color(t.fg_strong)
             .child(self.text.clone())
     }
