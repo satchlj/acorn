@@ -59,6 +59,8 @@ struct CosmicTextSystemState {
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+    /// Acorn: the colour emoji font, once looked for.
+    emoji_font: Option<Option<Arc<CosmicTextFont>>>,
 }
 
 struct LoadedFont {
@@ -141,6 +143,7 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            emoji_font: None,
         }))
     }
 
@@ -160,6 +163,7 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            emoji_font: None,
         }))
     }
 }
@@ -328,6 +332,7 @@ impl CosmicTextSystemState {
     #[profiling::function]
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.font_ids_by_family_cache.clear();
+        self.emoji_font = None;
         let db = self.font_system.db_mut();
         for bytes in fonts {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
@@ -593,6 +598,25 @@ impl CosmicTextSystemState {
         }
     }
 
+    /// Acorn: the colour emoji font, if there is one.
+    fn emoji_font(&mut self) -> Option<Arc<CosmicTextFont>> {
+        if let Some(found) = &self.emoji_font {
+            return found.clone();
+        }
+        let id = self
+            .font_system
+            .db()
+            .faces()
+            .find(|face| face.families.iter().any(|(name, _)| name == EMOJI_FAMILY))
+            .map(|face| face.id);
+        let font = id.and_then(|id| {
+            self.font_system
+                .get_font(id, cosmic_text::Weight::NORMAL)
+        });
+        self.emoji_font = Some(font.clone());
+        font
+    }
+
     #[profiling::function]
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
         if contains_paragraph_separator(text) {
@@ -689,6 +713,8 @@ impl CosmicTextSystemState {
         font_runs: &[FontRun],
     ) -> LineLayout {
         let mut attrs_list = AttrsList::new(&Attrs::new());
+        // Acorn: what's meant as an emoji is drawn as one (see `wants_emoji`).
+        let emoji_font = if text.is_ascii() { None } else { self.emoji_font() };
         let mut offs = 0;
         for run in font_runs {
             let run_end = offs + run.len;
@@ -733,6 +759,24 @@ impl CosmicTextSystemState {
                     Some(ix) => &fallback_attrs[ix],
                 };
                 attrs_list.add_span(span.start..span.end, attrs);
+            }
+            if let Some(emoji_font) = &emoji_font {
+                // The emoji font has the one face, whatever the text's weight and slant.
+                let attrs = Attrs::new()
+                    .metadata(run.font_id.0)
+                    .family(Family::Name(EMOJI_FAMILY));
+                for (ix, grapheme) in text[offs..run_end].grapheme_indices(true) {
+                    let first = grapheme.chars().next().unwrap_or('\0');
+                    let wanted = match wants_emoji(grapheme) {
+                        Emoji::Asked => true,
+                        Emoji::Usual => !charmap_covers(&self.loaded_fonts, run.font_id, first),
+                        Emoji::No => false,
+                    };
+                    if wanted && emoji_font.as_swash().charmap().map(first) != 0 {
+                        let start = offs + ix;
+                        attrs_list.add_span(start..start + grapheme.len(), &attrs);
+                    }
+                }
             }
             offs = run_end;
         }
@@ -1092,6 +1136,73 @@ fn compute_run_spans(
     }
     spans
 }
+
+/// Acorn: the colour emoji font cosmic-text falls back to, after the symbol fonts.
+const EMOJI_FAMILY: &str = "Noto Color Emoji";
+
+/// Acorn: whether a grapheme is to be drawn as an emoji.
+#[derive(Debug, PartialEq)]
+enum Emoji {
+    /// It says so, with a variation selector.
+    Asked,
+    /// It's one unless it says otherwise, or the text's own font has it.
+    Usual,
+    No,
+}
+
+/// Acorn: cosmic-text falls back to the first font that has a character, and tries the symbol
+/// fonts before the emoji font, so an emoji they both have (😐, ☺️) was drawn as an outline
+/// among coloured ones. A symbol that is only sometimes an emoji (↔, ▶) is left to them.
+fn wants_emoji(grapheme: &str) -> Emoji {
+    if grapheme.is_ascii() || grapheme.contains('\u{fe0e}') {
+        Emoji::No
+    } else if grapheme.contains('\u{fe0f}') {
+        Emoji::Asked
+    } else if grapheme.chars().next().is_some_and(is_emoji_by_default) {
+        Emoji::Usual
+    } else {
+        Emoji::No
+    }
+}
+
+fn is_emoji_by_default(ch: char) -> bool {
+    let ch = ch as u32;
+    EMOJI_PRESENTATION
+        .binary_search_by(|&(first, last)| {
+            if last < ch {
+                std::cmp::Ordering::Less
+            } else if first > ch {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
+/// Acorn: characters with Unicode's `Emoji_Presentation`, as ranges.
+#[rustfmt::skip]
+const EMOJI_PRESENTATION: &[(u32, u32)] = &[
+    (0x231a, 0x231b), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe),
+    (0x2614, 0x2615), (0x2648, 0x2653), (0x267f, 0x267f), (0x2693, 0x2693), (0x26a1, 0x26a1),
+    (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5), (0x26ce, 0x26ce), (0x26d4, 0x26d4),
+    (0x26ea, 0x26ea), (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd),
+    (0x2705, 0x2705), (0x270a, 0x270b), (0x2728, 0x2728), (0x274c, 0x274c), (0x274e, 0x274e),
+    (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf),
+    (0x2b1b, 0x2b1c), (0x2b50, 0x2b50), (0x2b55, 0x2b55), (0x1f004, 0x1f004),
+    (0x1f0cf, 0x1f0cf), (0x1f18e, 0x1f18e), (0x1f191, 0x1f19a), (0x1f1e6, 0x1f1ff),
+    (0x1f201, 0x1f201), (0x1f21a, 0x1f21a), (0x1f22f, 0x1f22f), (0x1f232, 0x1f236),
+    (0x1f238, 0x1f23a), (0x1f250, 0x1f251), (0x1f300, 0x1f320), (0x1f32d, 0x1f335),
+    (0x1f337, 0x1f37c), (0x1f37e, 0x1f393), (0x1f3a0, 0x1f3ca), (0x1f3cf, 0x1f3d3),
+    (0x1f3e0, 0x1f3f0), (0x1f3f4, 0x1f3f4), (0x1f3f8, 0x1f43e), (0x1f440, 0x1f440),
+    (0x1f442, 0x1f4fc), (0x1f4ff, 0x1f53d), (0x1f54b, 0x1f54e), (0x1f550, 0x1f567),
+    (0x1f57a, 0x1f57a), (0x1f595, 0x1f596), (0x1f5a4, 0x1f5a4), (0x1f5fb, 0x1f64f),
+    (0x1f680, 0x1f6c5), (0x1f6cc, 0x1f6cc), (0x1f6d0, 0x1f6d2), (0x1f6d5, 0x1f6d8),
+    (0x1f6dc, 0x1f6df), (0x1f6eb, 0x1f6ec), (0x1f6f4, 0x1f6fc), (0x1f7e0, 0x1f7eb),
+    (0x1f7f0, 0x1f7f0), (0x1f90c, 0x1f93a), (0x1f93c, 0x1f945), (0x1f947, 0x1f9ff),
+    (0x1fa70, 0x1fa7c), (0x1fa80, 0x1fa8a), (0x1fa8e, 0x1fac6), (0x1fac8, 0x1fac8),
+    (0x1facd, 0x1fadc), (0x1fadf, 0x1faea), (0x1faef, 0x1faf8),
+];
 
 fn slot_font_id(
     slot: Option<usize>,
@@ -1723,6 +1834,19 @@ mod tests {
             Err(row_end.index)
         );
         Ok(())
+    }
+
+    #[test]
+    fn emoji_are_told_from_symbols() {
+        for usual in ["😐", "😀", "⚡", "👍🏽", "👩‍🚀"] {
+            assert_eq!(wants_emoji(usual), Emoji::Usual, "{usual}");
+        }
+        for asked in ["☺\u{fe0f}", "❤\u{fe0f}", "1\u{fe0f}\u{20e3}", "▶\u{fe0f}"] {
+            assert_eq!(wants_emoji(asked), Emoji::Asked, "{asked}");
+        }
+        for not in ["a", "é", "1", "↔", "▶", "✓", "☺", "😐\u{fe0e}"] {
+            assert_eq!(wants_emoji(not), Emoji::No, "{not}");
+        }
     }
 
     #[test]
